@@ -1,0 +1,106 @@
+import { randomBytes } from 'node:crypto';
+import cors from 'cors';
+import express from 'express';
+import { ACTUATORS, NUMERIC_SENSORS } from './contract.js';
+
+const STALE_MS = 15_000;
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+function intParam(query, name, fallback, max) {
+  if (query[name] === undefined) return fallback;
+  const n = Number(query[name]);
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    throw new HttpError(400, `${name} phải là số nguyên từ 1 đến ${max}`);
+  }
+  return n;
+}
+
+export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
+  const app = express();
+  app.use(cors());
+  app.use(express.json());
+
+  const deviceOf = (req) => {
+    const id = req.query.deviceId ?? defaultDeviceId;
+    if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) throw new HttpError(400, 'deviceId không hợp lệ');
+    return id;
+  };
+  const requireKey = (req, res, next) => {
+    if (apiKey && req.get('X-API-Key') !== apiKey) throw new HttpError(401, 'Thiếu hoặc sai X-API-Key');
+    next();
+  };
+
+  app.get('/api/health', (req, res) => res.json({ ok: true, mqttConnected: mqtt.connected }));
+
+  app.get('/api/latest', (req, res) => {
+    const deviceId = deviceOf(req);
+    const telemetry = db.latest(deviceId);
+    const { online, state } = db.device(deviceId);
+    const fresh = telemetry !== null && Date.now() - telemetry.ts <= STALE_MS;
+    res.json({ deviceId, online: online && fresh, telemetry, state });
+  });
+
+  app.get('/api/history', (req, res) => {
+    const deviceId = deviceOf(req);
+    const span = intParam(req.query, 'minutes', 60, 10080) * 60_000;
+    const bucket = Math.ceil(span / intParam(req.query, 'points', 120, 1000));
+    res.json({ deviceId, points: db.history(deviceId, Date.now() - span, bucket) });
+  });
+
+  app.post('/api/commands', requireKey, async (req, res) => {
+    const { target, value } = req.body ?? {};
+    if (!ACTUATORS.includes(target)) throw new HttpError(400, `target phải là một trong: ${ACTUATORS.join(', ')}`);
+    if (typeof value !== 'boolean') throw new HttpError(400, 'value phải là true hoặc false');
+    const command = { cmdId: randomBytes(4).toString('hex'), deviceId: deviceOf(req), target, value, ts: Date.now() };
+    if (!mqtt.connected) throw new HttpError(503, 'Backend chưa kết nối được MQTT broker');
+    db.addCommand(command); // lưu trước khi gửi, vì mạch có thể trả lời rất nhanh
+    await mqtt.sendCommand(command);
+    res.status(202).json(db.command(command.cmdId));
+  });
+
+  app.get('/api/commands/:cmdId', (req, res) => {
+    const command = db.command(req.params.cmdId);
+    if (!command) throw new HttpError(404, 'Không tìm thấy lệnh');
+    res.json(command);
+  });
+
+  app.get('/api/alerts', (req, res) => {
+    const limit = intParam(req.query, 'limit', 50, 500);
+    res.json({ alerts: db.alerts(deviceOf(req), req.query.active === 'true', limit) });
+  });
+
+  app.get('/api/thresholds', (req, res) => res.json(db.thresholds()));
+
+  app.put('/api/thresholds', requireKey, (req, res) => {
+    const current = db.thresholds();
+    const updates = Object.entries(req.body ?? {}).map(([metric, change]) => {
+      if (!NUMERIC_SENSORS.includes(metric)) throw new HttpError(400, `Không có cảm biến "${metric}"`);
+      if (change === null || typeof change !== 'object') throw new HttpError(400, `${metric} phải có dạng {min, max}`);
+      const next = { ...current[metric] };
+      for (const [k, v] of Object.entries(change)) {
+        if (k !== 'min' && k !== 'max') throw new HttpError(400, `${metric}.${k} không hợp lệ`);
+        if (v !== null && !Number.isFinite(v)) throw new HttpError(400, `${metric}.${k} phải là số hoặc null`);
+        next[k] = v;
+      }
+      if (next.min !== null && next.max !== null && next.min >= next.max) {
+        throw new HttpError(400, `${metric}: min phải nhỏ hơn max`);
+      }
+      return [metric, next];
+    });
+    for (const [metric, next] of updates) db.setThreshold(metric, next);
+    res.json(db.thresholds());
+  });
+
+  app.use(() => { throw new HttpError(404, 'Không có API này'); });
+  app.use((err, req, res, next) => {
+    const status = err.status ?? 500;
+    if (status === 500) console.error(err);
+    const message = err.type === 'entity.parse.failed' ? 'JSON không hợp lệ'
+      : status === 500 ? 'Lỗi server' : err.message;
+    res.status(status).json({ error: message });
+  });
+  return app;
+}

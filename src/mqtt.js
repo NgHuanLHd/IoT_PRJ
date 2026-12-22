@@ -14,24 +14,24 @@ export function connectMqtt({ url, username, password }, db) {
     client.publishAsync(topic(deviceId, kind), JSON.stringify(data), { qos: 1 });
 
   const handlers = {
-    telemetry(deviceId, data, ts) {
+    async telemetry(deviceId, data, ts) {
       const telemetry = parseTelemetry(data);
       if (!telemetry) return false;
-      db.addTelemetry(deviceId, ts, telemetry);
-      for (const alert of checkAlerts(db, deviceId, telemetry, ts)) {
+      await db.addTelemetry(deviceId, ts, telemetry);
+      for (const alert of await checkAlerts(db, deviceId, telemetry, ts)) {
         console.log(`[alert] ${alert.metric}=${alert.value} ${alert.active ? 'VƯỢT NGƯỠNG' : 'đã ổn'}`);
         publish(deviceId, 'alert', alert).catch((e) => console.error('[mqtt]', e.message));
       }
     },
-    state(deviceId, data, ts) {
+    async state(deviceId, data, ts) {
       const state = parseState(data);
       if (!state) return false;
-      db.setState(deviceId, ts, state);
-      if (typeof data.cmdId === 'string') db.commandDone(deviceId, data.cmdId, ts);
+      await db.setState(deviceId, ts, state);
+      if (typeof data.cmdId === 'string') await db.commandDone(deviceId, data.cmdId, ts);
     },
-    status(deviceId, data) {
+    async status(deviceId, data) {
       if (typeof data?.online !== 'boolean') return false;
-      db.setOnline(deviceId, data.online);
+      await db.setOnline(deviceId, data.online);
     },
   };
 
@@ -42,21 +42,30 @@ export function connectMqtt({ url, username, password }, db) {
   });
   client.on('close', () => console.warn('[mqtt] mất kết nối, đang thử lại...'));
   client.on('error', (e) => console.error('[mqtt]', e.message || e.code));
-  client.on('message', (name, payload) => {
+  async function handle(name, payload, ts) {
     const target = parseTopic(name);
     if (!target) return;
     try {
-      const ok = handlers[target.kind](target.deviceId, JSON.parse(payload.toString()), Date.now());
+      const ok = await handlers[target.kind](target.deviceId, JSON.parse(payload.toString()), ts);
       if (ok === false) console.warn(`[mqtt] bỏ qua, sai mẫu ở ${name}: ${payload}`);
     } catch (e) {
-      console.warn(`[mqtt] bỏ qua ${name}: ${e.message}`);
+      console.warn(`[mqtt] bỏ qua ${name}: ${e.message || e.code}`);
     }
+  }
+  // Xử lý lần lượt từng bản tin: ghi DB là bất đồng bộ, chạy chồng nhau có thể tạo trùng cảnh báo.
+  let queue = Promise.resolve();
+  client.on('message', (name, payload) => {
+    const ts = Date.now();
+    queue = queue.then(() => handle(name, payload, ts));
   });
 
   return {
     get connected() { return client.connected; },
     sendCommand: ({ deviceId, cmdId, target, value }) =>
       publish(deviceId, 'command', { cmdId, target, value }),
-    close: () => client.endAsync(true),
+    async close() {
+      await client.endAsync(true);
+      await queue;
+    },
   };
 }

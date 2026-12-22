@@ -42,21 +42,28 @@ Gửi cho TV1 và TV3 qua tin nhắn riêng, không đưa lên GitHub:
 
 Khi mạch thật đã chạy thì **tắt mock**: hai bên cùng gửi vào `esp32-01` sẽ trộn dữ liệu.
 
-## Đưa ra Internet
+## Deploy lên Render (link cố định)
 
-**Khuyên dùng khi demo: máy cá nhân + Cloudflare Tunnel.** Đặt `API_KEY` trong `.env` trước, rồi:
+1. **New > Postgres**: Region **Singapore**, gói **Free**. Copy **Internal Database URL**.
+2. **New > Web Service** > **Public Git Repository**: Region **Singapore**, Language **Node**, Build `npm install`, Start `npm start`, gói **Free**.
+3. Biến môi trường (không đặt giá trị trong dấu nháy, không cần `PORT`):
 
-```powershell
-cloudflared tunnel --url http://localhost:3000
-```
+| Biến | Giá trị |
+|---|---|
+| `NODE_VERSION` | `24.24.0` |
+| `DATABASE_URL` | Internal Database URL ở bước 1 |
+| `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` | giống `.env` |
+| `API_KEY` | chuỗi ngẫu nhiên, bắt buộc |
 
-Lệnh in ra một địa chỉ `https://....trycloudflare.com` để gửi TV3. Địa chỉ đổi mỗi lần chạy lại.
+4. Cho một dịch vụ giám sát (ví dụ UptimeRobot) gọi `https://<tên>.onrender.com/api/health` mỗi 5 phút. Gói miễn phí tự ngủ sau 15 phút không có ai gọi, lúc đó backend không nghe MQTT.
 
-**Render/Railway:** build `npm install`, start `npm start`, khai báo các biến như trong `.env`. Kiểm tra hai điểm trước khi chọn gói miễn phí:
-- Dịch vụ có thể tự ngủ khi không có ai gọi web; lúc ngủ backend không nghe MQTT nên lịch sử bị hụt.
-- Ổ đĩa có thể bị xóa khi deploy lại, làm mất file SQLite. Cần ổ đĩa gắn thêm hoặc chuyển sang PostgreSQL.
+Lưu ý:
+- PostgreSQL miễn phí hết hạn sau 30 ngày kể từ lúc tạo.
+- Dán link repo công khai thì không tự deploy khi có code mới: vào service, chọn **Manual Deploy**.
+- Chỉ chạy một backend: khi đã có bản trên Render thì không chạy `npm start` với cùng broker cloud, nếu không cảnh báo sẽ bị gửi trùng.
+- `API_KEY` nằm trong mã web thì người dùng web vẫn xem được. Mức này đủ cho bài tập, không đủ cho sản phẩm thật.
 
-`API_KEY` nằm trong mã web thì người dùng web vẫn xem được. Mức này đủ cho bài tập, không đủ cho sản phẩm thật.
+Chỉ cần link tạm từ máy cá nhân thì dùng `cloudflared tunnel --url http://localhost:3000`.
 
 ## Cấu trúc
 
@@ -66,6 +73,6 @@ Lệnh in ra một địa chỉ `https://....trycloudflare.com` để gửi TV3.
 | `src/mqtt.js` | nghe broker, lưu DB, gửi lệnh |
 | `src/alerts.js` | kiểm tra ngưỡng |
 | `src/api.js` | REST API |
-| `src/db.js` | SQLite |
+| `src/db.js` | SQLite trên máy, PostgreSQL khi có `DATABASE_URL` |
 | `scripts/mock.js` | giả lập mạch |
 | `scripts/broker.js` | broker nội bộ để phát triển |

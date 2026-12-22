@@ -1,4 +1,5 @@
 // Kiểm thử toàn luồng: mạch giả lập -> broker -> backend -> SQLite -> REST API, và chiều ngược lại.
+// Mặc định dùng SQLite trong bộ nhớ. Đặt TEST_DATABASE_URL (một DB trống) để thử với PostgreSQL.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -33,7 +34,7 @@ const quietMock = (deviceId, intervalMs) =>
 before(async () => {
   broker = await startBroker(0);
   server = await startServer({
-    port: 0, dbPath: ':memory:', mqtt: { url: broker.url }, apiKey: KEY, defaultDeviceId: 'esp32-01',
+    port: 0, databaseUrl: process.env.TEST_DATABASE_URL, dbPath: ':memory:', mqtt: { url: broker.url }, apiKey: KEY, defaultDeviceId: 'esp32-01',
   });
   await until(async () => (await api('/api/health')).body.mqttConnected, 'backend nối broker');
   mock = quietMock('esp32-01', 100);

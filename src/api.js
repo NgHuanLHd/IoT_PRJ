@@ -35,19 +35,19 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
 
   app.get('/api/health', (req, res) => res.json({ ok: true, mqttConnected: mqtt.connected }));
 
-  app.get('/api/latest', (req, res) => {
+  app.get('/api/latest', async (req, res) => {
     const deviceId = deviceOf(req);
-    const telemetry = db.latest(deviceId);
-    const { online, state } = db.device(deviceId);
+    const telemetry = await db.latest(deviceId);
+    const { online, state } = await db.device(deviceId);
     const fresh = telemetry !== null && Date.now() - telemetry.ts <= STALE_MS;
     res.json({ deviceId, online: online && fresh, telemetry, state });
   });
 
-  app.get('/api/history', (req, res) => {
+  app.get('/api/history', async (req, res) => {
     const deviceId = deviceOf(req);
     const span = intParam(req.query, 'minutes', 60, 10080) * 60_000;
     const bucket = Math.ceil(span / intParam(req.query, 'points', 120, 1000));
-    res.json({ deviceId, points: db.history(deviceId, Date.now() - span, bucket) });
+    res.json({ deviceId, points: await db.history(deviceId, Date.now() - span, bucket) });
   });
 
   app.post('/api/commands', requireKey, async (req, res) => {
@@ -56,26 +56,26 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
     if (typeof value !== 'boolean') throw new HttpError(400, 'value phải là true hoặc false');
     const command = { cmdId: randomBytes(4).toString('hex'), deviceId: deviceOf(req), target, value, ts: Date.now() };
     if (!mqtt.connected) throw new HttpError(503, 'Backend chưa kết nối được MQTT broker');
-    db.addCommand(command); // lưu trước khi gửi, vì mạch có thể trả lời rất nhanh
+    await db.addCommand(command); // lưu trước khi gửi, vì mạch có thể trả lời rất nhanh
     await mqtt.sendCommand(command);
-    res.status(202).json(db.command(command.cmdId));
+    res.status(202).json(await db.command(command.cmdId));
   });
 
-  app.get('/api/commands/:cmdId', (req, res) => {
-    const command = db.command(req.params.cmdId);
+  app.get('/api/commands/:cmdId', async (req, res) => {
+    const command = await db.command(req.params.cmdId);
     if (!command) throw new HttpError(404, 'Không tìm thấy lệnh');
     res.json(command);
   });
 
-  app.get('/api/alerts', (req, res) => {
+  app.get('/api/alerts', async (req, res) => {
     const limit = intParam(req.query, 'limit', 50, 500);
-    res.json({ alerts: db.alerts(deviceOf(req), req.query.active === 'true', limit) });
+    res.json({ alerts: await db.alerts(deviceOf(req), req.query.active === 'true', limit) });
   });
 
-  app.get('/api/thresholds', (req, res) => res.json(db.thresholds()));
+  app.get('/api/thresholds', async (req, res) => res.json(await db.thresholds()));
 
-  app.put('/api/thresholds', requireKey, (req, res) => {
-    const current = db.thresholds();
+  app.put('/api/thresholds', requireKey, async (req, res) => {
+    const current = await db.thresholds();
     const updates = Object.entries(req.body ?? {}).map(([metric, change]) => {
       if (!NUMERIC_SENSORS.includes(metric)) throw new HttpError(400, `Không có cảm biến "${metric}"`);
       if (change === null || typeof change !== 'object') throw new HttpError(400, `${metric} phải có dạng {min, max}`);
@@ -90,8 +90,8 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
       }
       return [metric, next];
     });
-    for (const [metric, next] of updates) db.setThreshold(metric, next);
-    res.json(db.thresholds());
+    for (const [metric, next] of updates) await db.setThreshold(metric, next);
+    res.json(await db.thresholds());
   });
 
   app.use(() => { throw new HttpError(404, 'Không có API này'); });

@@ -15,7 +15,8 @@
   "dependencies": {
     "cors": "^2.8.6",
     "express": "^5.3.0",
-    "mqtt": "^5.18.1"
+    "mqtt": "^5.18.1",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "aedes": "^2.1.0"

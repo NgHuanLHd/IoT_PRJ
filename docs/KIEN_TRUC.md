@@ -9,7 +9,7 @@ flowchart LR
   subgraph TV2[TV2 - Backend]
     B[(MQTT Broker)]
     N[Node.js / Express]
-    D[(SQLite)]
+    D[(PostgreSQL / SQLite)]
     N <--> D
   end
   subgraph TV3[TV3 - Giao diện]
@@ -59,3 +59,4 @@ sequenceDiagram
 - **`command` không retain:** mạch khởi động lại không chạy nhầm lệnh cũ, ví dụ tự mở cửa.
 - **Lệnh có `cmdId`:** phân biệt "đã gửi" với "mạch đã làm".
 - **Cảnh báo có khoảng trễ:** giá trị dao động quanh ngưỡng không tạo hàng loạt cảnh báo.
+- **PostgreSQL khi deploy, SQLite trên máy:** ổ đĩa Render miễn phí bị xóa khi khởi động lại; còn khi phát triển thì không phải cài database.

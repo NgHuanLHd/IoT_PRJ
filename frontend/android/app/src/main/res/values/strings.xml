@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Nhà thông minh</string>
+    <string name="title_activity_main">Nhà thông minh</string>
+    <string name="package_name">vn.hust.iotmonitor.demo</string>
+    <string name="custom_url_scheme">vn.hust.iotmonitor.demo</string>
+</resources>

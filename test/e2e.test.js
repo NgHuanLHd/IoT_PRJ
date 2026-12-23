@@ -1,10 +1,14 @@
 // Kiểm thử toàn luồng: mạch giả lập -> broker -> backend -> SQLite -> REST API, và chiều ngược lại.
 // Mặc định dùng SQLite trong bộ nhớ. Đặt TEST_DATABASE_URL (một DB trống) để thử với PostgreSQL.
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startBroker } from '../scripts/broker.js';
 import { startMock } from '../scripts/mock.js';
+import { parseAccess, parseCommand, parseState, parseTelemetry } from '../src/contract.js';
 import { startServer } from '../src/server.js';
 
 const KEY = 'test-key';
@@ -29,7 +33,18 @@ async function until(check, what) {
 }
 
 const quietMock = (deviceId, intervalMs) =>
-  startMock({ url: broker.url, deviceId, intervalMs, log: () => {} });
+  startMock({ url: broker.url, deviceId, intervalMs, doorMs: 300, simulate: false, log: () => {} });
+
+/** Gửi lệnh và chờ mạch xác nhận. */
+async function command(target, value, deviceId = 'esp32-01') {
+  const sent = await api(`/api/commands?deviceId=${deviceId}`, { method: 'POST', body: { target, value } });
+  assert.equal(sent.status, 202, JSON.stringify(sent.body));
+  return until(async () => {
+    const { body } = await api(`/api/commands/${sent.body.cmdId}`);
+    return body.status === 'done' && body;
+  }, `mạch xác nhận ${target}`);
+}
+const stateOf = async (deviceId = 'esp32-01') => (await api(`/api/latest?deviceId=${deviceId}`)).body.state;
 
 before(async () => {
   broker = await startBroker(0);
@@ -51,41 +66,106 @@ test('dữ liệu từ mạch tới /api/latest', async () => {
     const r = await api('/api/latest');
     return r.body.online && r.body.telemetry && r.body.state && r;
   }, 'dữ liệu đầu tiên');
-  assert.deepEqual(Object.keys(body.telemetry), ['ts', 'temperature', 'humidity', 'gas', 'lux', 'motion']);
-  assert.equal(typeof body.telemetry.motion, 'boolean');
-  assert.equal(body.state.lamp, false);
+  assert.deepEqual(Object.keys(body.telemetry),
+    ['ts', 'temperature', 'humidity', 'light', 'rssi', 'uptime_s', 'free_heap']);
+  assert.ok(Object.values(body.telemetry).every(Number.isFinite));
+  assert.equal(body.state.room1, false);
+  assert.equal(body.state.mode, 'home');
+});
+
+test('đọc được đúng mẫu JSON của firmware', () => {
+  // Chép từ publishSensors(), publishState(), publishAccessEvent() trong firmware/.
+  const telemetry = { temperature: null, humidity: null, light: 62, rssi: -54, uptime_s: 363, free_heap: 208640 };
+  assert.deepEqual(parseTelemetry(telemetry), telemetry); // DHT22 hỏng vẫn giữ các trường còn lại
+  const state = {
+    outdoor: false, outdoorAuto: true, room1: true, room2: false, room3: false, door: false,
+    mode: 'home', scene: 'none', rfidCards: ['01020304', '11223344'],
+  };
+  assert.deepEqual(parseState({ ...state, cmdId: '3f0c9a1e' }), state);
+  const access = { event: 'RFID_GRANTED', detail: '01020304', door: true, mode: 'home' };
+  assert.deepEqual(parseAccess(access), access);
 });
 
 test('lệnh điều khiển tới mạch và được xác nhận', async () => {
-  const sent = await api('/api/commands', { method: 'POST', body: { target: 'lamp', value: true } });
-  assert.equal(sent.status, 202);
-  await until(async () => (await api(`/api/commands/${sent.body.cmdId}`)).body.status === 'done', 'mạch xác nhận');
-  assert.equal((await api('/api/latest')).body.state.lamp, true);
+  assert.equal((await command('room1', true)).value, true);
+  assert.equal((await stateOf()).room1, true);
+  await command('outdoor', true);
+  const state = await stateOf();
+  assert.equal(state.outdoor, true);
+  assert.equal(state.outdoorAuto, false);
+});
+
+test('chế độ và kịch bản', async () => {
+  assert.equal((await command('mode', 'manual')).value, 'manual');
+  assert.equal((await stateOf()).mode, 'manual');
+  await command('room2', true);
+  await command('scene', 'leave_home');
+  const { ts, ...state } = await stateOf();
+  assert.deepEqual(state, {
+    outdoor: false, outdoorAuto: false, room1: false, room2: false, room3: false, door: false,
+    mode: 'away', scene: 'leave_home',
+  });
+});
+
+test('mở cửa thì tự đóng và có nhật ký', async () => {
+  const dev = quietMock('esp32-05', 1e6);
+  await until(() => stateOf('esp32-05'), 'trạng thái đầu tiên');
+  await command('door', true, 'esp32-05');
+  const logs = await until(async () => {
+    const { body } = await api('/api/access?deviceId=esp32-05');
+    return body.logs.length === 2 && body.logs;
+  }, 'cửa tự đóng');
+  assert.deepEqual(logs.map((l) => [l.event, l.door]), [['AUTO_CLOSE', false], ['REMOTE_OPEN', true]]);
+  assert.equal((await stateOf('esp32-05')).door, false);
+  assert.equal((await api('/api/access?deviceId=esp32-05&limit=1')).body.logs.length, 1);
+  await dev.close();
+});
+
+test('thẻ RFID: thêm, xóa, báo lỗi sớm và không lộ mã thẻ', async () => {
+  const post = (target, value) => api('/api/commands', { method: 'POST', body: { target, value } });
+  const cards = async () => (await api('/api/cards')).body.cards;
+  assert.deepEqual(await cards(), ['01020304', '11223344']);
+  assert.equal((await command('rfidAdd', ' a1b2c3d4 ')).value, 'A1B2C3D4');
+  assert.ok((await cards()).includes('A1B2C3D4'));
+  assert.equal((await post('rfidAdd', 'a1b2c3d4')).status, 400);
+  assert.equal((await post('rfidRemove', 'FFFFFFFF')).status, 400);
+  await command('rfidRemove', 'A1B2C3D4');
+  assert.deepEqual(await cards(), ['01020304', '11223344']);
+  for (let i = 0; i < 8; i++) await command('rfidAdd', `AA0${i}`);
+  assert.match((await post('rfidAdd', 'BB00')).body.error, /10 thẻ/);
+
+  assert.equal((await api('/api/cards', { key: null })).status, 401);
+  assert.equal((await api('/api/access', { key: null })).status, 401);
+  assert.ok(!JSON.stringify((await api('/api/latest', { key: null })).body).includes('01020304'));
 });
 
 test('từ chối lệnh sai mẫu hoặc sai khóa', async () => {
   const post = (body, key) => api('/api/commands', { method: 'POST', body, key }).then((r) => r.status);
   assert.equal(await post({ target: 'tv', value: true }), 400);
-  assert.equal(await post({ target: 'lamp', value: 'on' }), 400);
+  assert.equal(await post({ target: 'room1', value: 'on' }), 400);
+  assert.equal(await post({ target: 'mode', value: 'party' }), 400);
+  assert.equal(await post({ target: 'scene', value: true }), 400);
+  assert.equal(await post(undefined), 400);
+  for (const uid of ['ABC', 'XYZ1', 'AB', 'A'.repeat(22), 1234]) assert.ok(parseCommand({ target: 'rfidAdd', value: uid }).error);
   assert.equal(await post('{hỏng'), 400);
-  assert.equal(await post({ target: 'lamp', value: true }, null), 401);
+  assert.equal(await post({ target: 'room1', value: true }, null), 401);
   assert.equal((await api('/api/commands/khong-co')).status, 404);
 });
 
 test('cảnh báo chỉ tạo một lần và tắt khi giá trị ổn lại', async () => {
   const dev = quietMock('esp32-02', 1e6);
   const alerts = async () => (await api('/api/alerts?deviceId=esp32-02')).body.alerts;
-  const latestGas = async () => (await api('/api/latest?deviceId=esp32-02')).body.telemetry?.gas;
-  const gas = async (value) => {
-    dev.send('telemetry', { temperature: null, gas: value });
-    await until(async () => (await latestGas()) === value, `gas=${value}`);
+  const latest = async () => (await api('/api/latest?deviceId=esp32-02')).body.telemetry?.temperature;
+  const temperature = async (value) => {
+    dev.send('telemetry', { temperature: value, humidity: null });
+    await until(async () => (await latest()) === value, `temperature=${value}`);
   };
-  await gas(700);
-  await gas(710);
-  await gas(590); // dưới ngưỡng 600 nhưng chưa lùi đủ 30
+  await temperature(36);
+  await temperature(37);
+  await temperature(34.8); // dưới ngưỡng 35 nhưng chưa lùi đủ 0.5
   assert.equal((await alerts()).length, 1);
   assert.equal((await alerts())[0].endedAt, null);
-  await gas(300);
+  await temperature(30);
   assert.equal((await alerts()).length, 1);
   assert.notEqual((await alerts())[0].endedAt, null);
   assert.equal((await api('/api/alerts?deviceId=esp32-02&active=true')).body.alerts.length, 0);
@@ -96,7 +176,9 @@ test('dữ liệu hỏng bị bỏ qua, không làm sập backend', async () => 
   const dev = quietMock('esp32-03', 1e6);
   dev.send('telemetry', 'abc');
   dev.send('telemetry', { temperature: '28' });
-  dev.send('state', { lamp: true });
+  dev.send('state', { room1: true });
+  dev.send('state', { lamp: true, fan: false, door: false, buzzer: false }); // mẫu v1
+  dev.send('access', { detail: 'x' });
   dev.send('telemetry', { temperature: 28 });
   const { body } = await until(async () => {
     const r = await api('/api/latest?deviceId=esp32-03');
@@ -121,9 +203,10 @@ test('đổi ngưỡng', async () => {
   const put = (body) => api('/api/thresholds', { method: 'PUT', body });
   const ok = await put({ temperature: { max: 40 } });
   assert.deepEqual(ok.body.temperature, { min: null, max: 40 });
-  assert.equal(ok.body.gas.max, 600);
+  assert.equal(ok.body.humidity.max, 85);
+  assert.deepEqual(Object.keys(ok.body).sort(), ['humidity', 'light', 'temperature']);
   assert.equal((await put({ temperature: { min: 50 } })).status, 400);
-  assert.equal((await put({ gas: { max: 'cao' } })).status, 400);
+  assert.equal((await put({ light: { max: 'cao' } })).status, 400);
 });
 
 test('mạch mất điện đột ngột thì chuyển offline nhờ Last Will', async () => {
@@ -132,4 +215,17 @@ test('mạch mất điện đột ngột thì chuyển offline nhờ Last Will',
   await until(online, 'online');
   dev.kill();
   await until(async () => !(await online()), 'offline');
+});
+
+test('database kiểu cũ (v1) thì báo lỗi rõ và không đụng vào dữ liệu', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'smarthome-'));
+  const dbPath = join(dir, 'v1.db');
+  const v1 = new DatabaseSync(dbPath);
+  v1.exec('CREATE TABLE telemetry (id INTEGER PRIMARY KEY, device_id TEXT, ts BIGINT, temperature REAL, gas REAL)');
+  v1.exec("INSERT INTO telemetry (device_id, ts, gas) VALUES ('esp32-01', 1, 300)");
+  await assert.rejects(startServer({ port: 0, dbPath, mqtt: { url: broker.url } }), /kiểu cũ/);
+  assert.equal(v1.prepare('SELECT COUNT(*) AS n FROM telemetry').get().n, 1);
+  v1.close();
+  rmSync(dir, { recursive: true });
 });

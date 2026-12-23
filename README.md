@@ -17,7 +17,7 @@ npm start
 npm run mock
 ```
 
-Mở http://localhost:3000/api/latest để xem dữ liệu. Chạy `npm test` để kiểm thử toàn luồng.
+Mở http://localhost:3000/api/latest?deviceId=mock-01 để xem dữ liệu. Chạy `npm test` để kiểm thử toàn luồng.
 
 ## Chuyển sang broker cloud (EMQX Cloud Serverless)
 
@@ -40,7 +40,7 @@ Gửi cho TV1 và TV3 qua tin nhắn riêng, không đưa lên GitHub:
 | username / password | tài khoản cho mạch | `API_KEY` nếu có đặt |
 | chứng chỉ CA | tải ở trang Overview, nạp bằng `setCACert()` | |
 
-Khi mạch thật đã chạy thì **tắt mock**: hai bên cùng gửi vào `esp32-01` sẽ trộn dữ liệu.
+Mock dùng mã `mock-01`, mạch thật dùng `esp32-01`, nên hai bên không lẫn dữ liệu. Muốn đổi mã của mock thì đặt `MOCK_DEVICE_ID`.
 
 ## Deploy lên Render (link cố định)
 
@@ -61,7 +61,8 @@ Lưu ý:
 - PostgreSQL miễn phí hết hạn sau 30 ngày kể từ lúc tạo.
 - Dán link repo công khai thì không tự deploy khi có code mới: vào service, chọn **Manual Deploy**.
 - Chỉ chạy một backend: khi đã có bản trên Render thì không chạy `npm start` với cùng broker cloud, nếu không cảnh báo sẽ bị gửi trùng.
-- `API_KEY` nằm trong mã web thì người dùng web vẫn xem được. Mức này đủ cho bài tập, không đủ cho sản phẩm thật.
+- Giao diện phải cho người dùng nhập `API_KEY`. Ghi khóa vào mã web thì ai mở web cũng xem được.
+- Code mới không dùng được database kiểu cũ (v1): backend sẽ dừng và báo lỗi. Khi đó tạo database mới, hoặc xóa file SQLite trong `data/`.
 
 Chỉ cần link tạm từ máy cá nhân thì dùng `cloudflared tunnel --url http://localhost:3000`.
 
@@ -76,3 +77,4 @@ Chỉ cần link tạm từ máy cá nhân thì dùng `cloudflared tunnel --url 
 | `src/db.js` | SQLite trên máy, PostgreSQL khi có `DATABASE_URL` |
 | `scripts/mock.js` | giả lập mạch |
 | `scripts/broker.js` | broker nội bộ để phát triển |
+| `firmware/` | code ESP32 của TV1 |

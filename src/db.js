@@ -2,7 +2,7 @@
 // Câu SQL viết chung cho cả hai loại, tham số là dấu ?.
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_THRESHOLDS, NUMERIC_SENSORS } from './contract.js';
+import { DEFAULT_THRESHOLDS, DIAG_METRICS, NUMERIC_SENSORS } from './contract.js';
 
 const COMMAND_TIMEOUT_MS = 10_000;
 const toBool = (v) => (v === null ? null : Boolean(v));
@@ -50,20 +50,31 @@ export async function openDb({ databaseUrl, path }) {
   for (const sql of [
     `CREATE TABLE IF NOT EXISTS telemetry (
       id ${idColumn}, device_id TEXT NOT NULL, ts BIGINT NOT NULL,
-      temperature DOUBLE PRECISION, humidity DOUBLE PRECISION, gas DOUBLE PRECISION,
-      lux DOUBLE PRECISION, motion INTEGER)`,
+      temperature DOUBLE PRECISION, humidity DOUBLE PRECISION, light DOUBLE PRECISION,
+      rssi DOUBLE PRECISION, uptime_s DOUBLE PRECISION, free_heap DOUBLE PRECISION)`,
     'CREATE INDEX IF NOT EXISTS idx_telemetry ON telemetry(device_id, ts)',
     `CREATE TABLE IF NOT EXISTS devices (
       device_id TEXT PRIMARY KEY, online INTEGER NOT NULL DEFAULT 0, state TEXT, state_ts BIGINT)`,
     `CREATE TABLE IF NOT EXISTS commands (
       cmd_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, target TEXT NOT NULL,
-      value INTEGER NOT NULL, ts BIGINT NOT NULL, done_at BIGINT)`,
+      value TEXT NOT NULL, ts BIGINT NOT NULL, done_at BIGINT)`,
     `CREATE TABLE IF NOT EXISTS alerts (
       id ${idColumn}, device_id TEXT NOT NULL, metric TEXT NOT NULL, type TEXT NOT NULL,
       value DOUBLE PRECISION NOT NULL, threshold DOUBLE PRECISION NOT NULL,
       started_at BIGINT NOT NULL, ended_at BIGINT)`,
+    `CREATE TABLE IF NOT EXISTS access_logs (
+      id ${idColumn}, device_id TEXT NOT NULL, ts BIGINT NOT NULL,
+      event TEXT NOT NULL, detail TEXT, door INTEGER, mode TEXT)`,
+    'CREATE INDEX IF NOT EXISTS idx_access ON access_logs(device_id, id)',
     'CREATE TABLE IF NOT EXISTS thresholds (metric TEXT PRIMARY KEY, min DOUBLE PRECISION, max DOUBLE PRECISION)',
   ]) await query(sql);
+  // CREATE TABLE IF NOT EXISTS không sửa bảng cũ: dừng ngay với lời báo rõ, thay vì chạy mà không lưu được gì.
+  try {
+    await query('SELECT light FROM telemetry LIMIT 1');
+  } catch (cause) {
+    await close();
+    throw new Error('Database còn bảng kiểu cũ (v1). Hãy dùng database mới, hoặc xóa file SQLite cũ.', { cause });
+  }
   for (const [metric, { min, max }] of Object.entries(DEFAULT_THRESHOLDS)) {
     await query('INSERT INTO thresholds (metric, min, max) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', [metric, min, max]);
   }
@@ -73,28 +84,24 @@ export async function openDb({ databaseUrl, path }) {
     close,
 
     addTelemetry: (deviceId, ts, t) => query(
-      `INSERT INTO telemetry (device_id, ts, temperature, humidity, gas, lux, motion)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [deviceId, ts, ...NUMERIC_SENSORS.map((k) => t[k]), t.motion === null ? null : Number(t.motion)]),
+      `INSERT INTO telemetry (device_id, ts, temperature, humidity, light, rssi, uptime_s, free_heap)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [deviceId, ts, ...[...NUMERIC_SENSORS, ...DIAG_METRICS].map((k) => t[k])]),
 
-    async latest(deviceId) {
-      const row = await first(
-        `SELECT ts, temperature, humidity, gas, lux, motion FROM telemetry
-          WHERE device_id = ? ORDER BY ts DESC, id DESC LIMIT 1`, [deviceId]);
-      return row && { ...row, motion: toBool(row.motion) };
-    },
+    latest: (deviceId) => first(
+      `SELECT ts, temperature, humidity, light, rssi, uptime_s, free_heap FROM telemetry
+        WHERE device_id = ? ORDER BY ts DESC, id DESC LIMIT 1`, [deviceId]),
 
     async history(deviceId, from, bucket) {
       // CAST cần cho SQLite: node:sqlite truyền số dạng REAL nên phép chia không tự bỏ phần lẻ.
       const rows = await query(
         `SELECT CAST(ts / ? AS BIGINT) AS slot, AVG(temperature) AS temperature,
-            AVG(humidity) AS humidity, AVG(gas) AS gas, AVG(lux) AS lux, MAX(motion) AS motion
+            AVG(humidity) AS humidity, AVG(light) AS light
           FROM telemetry WHERE device_id = ? AND ts >= ? GROUP BY 1 ORDER BY 1`,
         [bucket, deviceId, from]);
-      return rows.map(({ slot, motion, ...values }) => ({
+      return rows.map(({ slot, ...values }) => ({
         ts: slot * bucket,
         ...Object.fromEntries(NUMERIC_SENSORS.map((k) => [k, round(values[k])])),
-        motion: toBool(motion),
       }));
     },
 
@@ -115,16 +122,23 @@ export async function openDb({ databaseUrl, path }) {
 
     addCommand: (c) => query(
       'INSERT INTO commands (cmd_id, device_id, target, value, ts) VALUES (?, ?, ?, ?, ?)',
-      [c.cmdId, c.deviceId, c.target, Number(c.value), c.ts]),
+      [c.cmdId, c.deviceId, c.target, JSON.stringify(c.value), c.ts]),
     async command(cmdId) {
       const r = await first('SELECT * FROM commands WHERE cmd_id = ?', [cmdId]);
       if (!r) return null;
       const status = r.done_at ? 'done' : Date.now() - r.ts > COMMAND_TIMEOUT_MS ? 'timeout' : 'sent';
-      return { cmdId, deviceId: r.device_id, target: r.target, value: Boolean(r.value), status, ts: r.ts };
+      return { cmdId, deviceId: r.device_id, target: r.target, value: JSON.parse(r.value), status, ts: r.ts };
     },
     commandDone: (deviceId, cmdId, ts) => query(
       'UPDATE commands SET done_at = ? WHERE cmd_id = ? AND device_id = ? AND done_at IS NULL',
       [ts, cmdId, deviceId]),
+
+    addAccess: (deviceId, ts, a) => query(
+      'INSERT INTO access_logs (device_id, ts, event, detail, door, mode) VALUES (?, ?, ?, ?, ?, ?)',
+      [deviceId, ts, a.event, a.detail, a.door === null ? null : Number(a.door), a.mode]),
+    access: async (deviceId, limit) => (await query(
+      'SELECT id, ts, event, detail, door, mode FROM access_logs WHERE device_id = ? ORDER BY id DESC LIMIT ?',
+      [deviceId, limit])).map((r) => ({ ...r, door: toBool(r.door) })),
 
     openAlert: (deviceId, metric) => first(
       'SELECT * FROM alerts WHERE device_id = ? AND metric = ? AND ended_at IS NULL', [deviceId, metric]),

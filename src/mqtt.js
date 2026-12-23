@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import mqtt from 'mqtt';
 import { checkAlerts } from './alerts.js';
-import { TOPIC_ROOT, parseState, parseTelemetry, parseTopic, topic } from './contract.js';
+import { TOPIC_ROOT, parseAccess, parseState, parseTelemetry, parseTopic, topic } from './contract.js';
 
 export function connectMqtt({ url, username, password }, db) {
   const client = mqtt.connect(url, {
@@ -28,6 +28,11 @@ export function connectMqtt({ url, username, password }, db) {
       if (!state) return false;
       await db.setState(deviceId, ts, state);
       if (typeof data.cmdId === 'string') await db.commandDone(deviceId, data.cmdId, ts);
+    },
+    async access(deviceId, data, ts) {
+      const event = parseAccess(data);
+      if (!event) return false;
+      await db.addAccess(deviceId, ts, event);
     },
     async status(deviceId, data) {
       if (typeof data?.online !== 'boolean') return false;

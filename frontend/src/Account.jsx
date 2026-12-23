@@ -99,7 +99,7 @@ function Members({ client, baseUrl, notify }) {
     </div>
     {asking && <Confirm title={`Xóa ${asking.name}?`} action="Xóa" danger onClose={() => setAsking(null)}
       onConfirm={() => run('remove', () => client.removeMember(asking.id), `Đã xóa ${asking.name}`)}>
-      {asking.name} sẽ bị đăng xuất khỏi mọi máy ngay lập tức và không vào lại được. Muốn cho vào lại thì phải mời mới.
+      {asking.name} sẽ bị đăng xuất khỏi mọi máy ngay lập tức và không vào lại được. Nếu {asking.name} có thẻ mở cửa thì thẻ vẫn dùng được: hãy xóa thẻ ở mục Thẻ mở cửa.
     </Confirm>}
   </section>
 }

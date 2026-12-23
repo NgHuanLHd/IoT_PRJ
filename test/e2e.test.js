@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import mqtt from 'mqtt';
 import { startBroker } from '../scripts/broker.js';
 import { startMock } from '../scripts/mock.js';
 import { parseAccess, parseCommand, parseState, parseTelemetry } from '../src/contract.js';
@@ -139,8 +140,9 @@ test('thẻ RFID: thêm, xóa, báo lỗi sớm và không lộ mã thẻ', asyn
   assert.ok(!JSON.stringify((await api('/api/latest', { key: null })).body).includes('01020304'));
 });
 
-test('nhật ký ghi tên người và tên thẻ; thành viên không thấy mã thẻ', async () => {
+test('nhật ký ghi tên người và tên thẻ; thành viên không thấy mã thẻ', async (t) => {
   const dev = quietMock('esp32-06', 1e6);
+  t.after(() => dev.close());
   const on = (path) => `${path}?deviceId=esp32-06`;
   await until(() => stateOf('esp32-06'), 'trạng thái đầu tiên');
   const send = (path, body, auth) => fetch(`http://127.0.0.1:${server.port}/api${path}`, {
@@ -150,14 +152,14 @@ test('nhật ký ghi tên người và tên thẻ; thành viên không thấy m�
   const { code } = await send('/members/invites', { name: 'Lan' });
   const { token } = await send('/auth/accept', { code, username: 'lan-nhat-ky', password: 'mat-khau-dai' });
   const logs = async () => (await api(on('/api/access'))).body.logs;
-  const event = (name) => until(async () => (await logs()).find((l) => l.event === name), name);
+  const seenBy = (name, who) => until(async () => (await logs()).find((l) => l.event === name)?.who === who, `${name}: ${who}`);
 
   await send(on('/commands'), { target: 'door', value: true }, token);
-  assert.equal((await event('REMOTE_OPEN')).who, 'Lan');
+  await seenBy('REMOTE_OPEN', 'Lan');
   await command('scene', 'welcome_home', 'esp32-06');
-  assert.equal((await event('SCENE_OPEN')).who, 'API key');
+  await seenBy('SCENE_OPEN', 'Người lắp đặt');
   dev.send('access', { event: 'LOCAL_OPEN', detail: 'BUTTON', door: true, mode: 'home' });
-  assert.equal((await event('LOCAL_OPEN')).who, null);
+  await seenBy('LOCAL_OPEN', null);
 
   const rename = (uid, name) => api(on(`/api/cards/${uid}`), { method: 'PUT', body: { name } });
   const nameOf = async (uid) => (await api(on('/api/cards'))).body.cards.find((c) => c.uid === uid)?.name;
@@ -167,17 +169,53 @@ test('nhật ký ghi tên người và tên thẻ; thành viên không thấy m�
   assert.equal(await nameOf('01020304'), 'Thẻ của bố');
   assert.equal(await nameOf('11223344'), null);
   dev.send('access', { event: 'RFID_GRANTED', detail: '01020304', door: true, mode: 'home' });
-  assert.equal((await event('RFID_GRANTED')).who, 'Thẻ của bố');
+  await seenBy('RFID_GRANTED', 'Thẻ của bố');
 
   await command('rfidRemove', '01020304', 'esp32-06');
-  assert.equal((await event('RFID_CARD_REMOVED')).who, 'API key');
+  await seenBy('RFID_CARD_REMOVED', 'Người lắp đặt');
   await command('rfidAdd', '01020304', 'esp32-06');
   assert.equal(await nameOf('01020304'), null); // thêm lại thì không còn tên cũ
-  assert.equal((await event('RFID_GRANTED')).who, 'Thẻ của bố'); // nhật ký cũ giữ nguyên
+  await seenBy('RFID_GRANTED', 'Thẻ của bố'); // nhật ký cũ giữ nguyên
 
   const seen = await fetch(`http://127.0.0.1:${server.port}${on('/api/access')}`, { headers: { Authorization: `Bearer ${token}` } });
   assert.ok(!(await seen.text()).includes('01020304'));
-  await dev.close();
+});
+
+test('hai người mở cửa sát nhau thì ghi đúng từng người; không rõ ai thì không đoán', async (t) => {
+  const press = await Promise.all(['Anh', 'Em'].map(async (name) => {
+    const post = (path, body, headers) => fetch(`http://127.0.0.1:${server.port}/api${path}`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers } }).then((r) => r.json());
+    const { code } = await post('/members/invites', { name }, { 'X-API-Key': KEY });
+    const { token } = await post('/auth/accept', { code, username: name.toLowerCase(), password: 'mat-khau-dai' });
+    return () => post('/commands?deviceId=esp32-08', { target: 'door', value: true }, { Authorization: `Bearer ${token}` });
+  }));
+  // Mạch chậm: nhận đủ hai lệnh rồi mới trả lời lần lượt, như firmware.
+  const board = await mqtt.connectAsync(broker.url);
+  t.after(() => board.endAsync(true));
+  const got = [];
+  board.on('message', (_, payload) => got.push(JSON.parse(payload).cmdId));
+  await board.subscribeAsync('smarthome/esp32-08/command');
+  await press[0]();
+  await press[1]();
+  await until(() => got.length === 2, 'hai lệnh tới mạch');
+  const state = {
+    outdoor: false, outdoorAuto: false, room1: false, room2: false, room3: false, door: true,
+    mode: 'home', scene: 'none', rfidCards: [],
+  };
+  const send = (kind, data) => board.publishAsync(`smarthome/esp32-08/${kind}`, JSON.stringify(data));
+  const opened = { event: 'REMOTE_OPEN', detail: 'MQTT', door: true, mode: 'home' };
+  await send('state', { ...state, cmdId: got[0] });
+  await send('access', opened);
+  await send('access', opened); // lần hai: sự kiện tới trước state
+  await send('state', { ...state, cmdId: got[1] });
+  await send('access', opened); // lặp lại, hoặc ai đó gửi thẳng qua MQTT
+  await send('state', state);
+  await send('access', opened);
+  const logs = await until(async () => {
+    const all = (await api('/api/access?deviceId=esp32-08')).body.logs;
+    return all.length === 4 && all[2].who && all;
+  }, 'đủ 4 sự kiện');
+  assert.deepEqual(logs.map((l) => l.who).reverse(), ['Anh', 'Em', null, null]);
 });
 
 test('từ chối lệnh sai mẫu hoặc sai khóa', async () => {

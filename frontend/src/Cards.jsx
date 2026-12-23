@@ -4,6 +4,7 @@ import { startPolling } from './lib/polling'
 import { Confirm, Field, Form } from './ui'
 
 const WAIT_MS = 60_000
+const LOCKOUT_MS = 15_000
 const tail = (uid) => 'mã ••' + uid.slice(-4)
 
 /** Chờ người dùng đưa thẻ mới vào đầu đọc: mạch báo thẻ lạ thì đó là thẻ cần thêm. */
@@ -18,16 +19,19 @@ function Enroll({ client, deviceId, onDone, onCancel }) {
     return startPolling(async (isActive) => {
       try {
         const { logs } = await client.access(deviceId, 10)
-        if (!isActive()) return
+        if (!isActive()) return undefined
         const fresh = lastId === null ? [] : logs.filter((log) => log.id > lastId)
         lastId = logs[0]?.id ?? 0
         const unknown = fresh.find((log) => log.event === 'RFID_DENIED')
-        if (unknown) return setUid(unknown.detail)
+        if (unknown) { setUid(unknown.detail); return undefined }
         if (fresh.some((log) => log.event === 'RFID_GRANTED')) setNote('Thẻ vừa quẹt đã có trong danh sách. Hãy đưa thẻ mới.')
+        else if (logs.some((log) => log.event === 'RFID_LOCKOUT' && Date.now() - log.ts < LOCKOUT_MS)) setNote('Đầu đọc đang tạm khóa 15 giây vì có 3 lần quẹt thẻ lạ. Hãy chờ một chút rồi đưa thẻ lại.')
+        else setNote((old) => old.startsWith('Thẻ vừa') ? old : '')
       } catch (cause) {
         if (isActive()) setNote(cause.message)
       }
       if (isActive() && Date.now() > deadline) setExpired(true)
+      return undefined
     }, 2500)
   }, [client, deviceId, uid, expired])
 
@@ -48,7 +52,7 @@ function Enroll({ client, deviceId, onDone, onCancel }) {
       await client.execute(deviceId, 'rfidAdd', uid)
       await client.renameCard(deviceId, uid, name).then(
         () => onDone(`Đã thêm thẻ “${name}”`),
-        () => onDone('Đã thêm thẻ nhưng chưa lưu được tên. Hãy bấm Đổi tên.'))
+        () => onDone('Đã thêm thẻ nhưng chưa lưu được tên. Hãy bấm Đặt tên.'))
     }}><Field label="Tên thẻ" name="name" maxLength={40} autoComplete="off" placeholder="Ví dụ: Thẻ của mẹ" autoFocus /></Form>
     <button type="button" className="text-button" onClick={onCancel}>Hủy</button>
   </div>
@@ -99,7 +103,7 @@ export default function Cards({ client, deviceId, online, notify }) {
         }}><Field label="Tên thẻ" name="name" defaultValue={card.name ?? ''} maxLength={40} autoComplete="off" autoFocus /></Form>}
       </li>)}</ul>}
       {enrolling
-        ? <Enroll client={client} deviceId={deviceId} onCancel={() => setEnrolling(false)} onDone={(text) => { setEnrolling(false); notify(text); load() }} />
+        ? <Enroll client={client} deviceId={deviceId} onCancel={() => { setEnrolling(false); load() }} onDone={(text) => { setEnrolling(false); notify(text); load() }} />
         : data && <button type="button" className="soft add-card" disabled={!online || full} onClick={() => setEnrolling(true)}><Plus size={16} />Thêm thẻ</button>}
       {!online && <p className="threshold-help">Mạch đang mất kết nối nên chưa thêm hay xóa thẻ được.</p>}
       {full && <p className="threshold-help">Đã đủ {data.max} thẻ, hãy xóa bớt trước khi thêm.</p>}

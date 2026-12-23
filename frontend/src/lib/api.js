@@ -55,7 +55,11 @@ export function createClient(base, { token, onExpired } = {}) {
       const { cmdId } = await post('/commands' + query(deviceId), { target, value })
       for (let attempt = 0; attempt < 12; attempt += 1) {
         await sleep(1000)
-        const { status } = await call('/commands/' + cmdId)
+        // Lệnh đã gửi rồi: mất mạng một lần lúc hỏi kết quả thì hỏi lại, đừng vội báo thất bại.
+        const { status } = await call('/commands/' + cmdId).catch((cause) => {
+          if (cause.status && cause.status < 500 && cause.status !== 429) throw cause
+          return {}
+        })
         if (status === 'done') return
         if (status === 'timeout') break
       }

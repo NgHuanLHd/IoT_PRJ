@@ -76,3 +76,4 @@ summary{cursor:pointer;font-size:13px;font-weight:700;color:#5d6b80;padding:4px 
 .people .wide{flex:1 1 100%;margin-top:4px}.add-card{margin-top:14px}.link-box .form{margin-top:0}
 nav button{flex:1;min-width:0}
 .wifi.off{background:#eceff3;color:#77849a}
+.section-title>.mode{font-size:13px;font-weight:700;color:#3d4db0;background:#e6eaff;border-radius:20px;padding:6px 12px}

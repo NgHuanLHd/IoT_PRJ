@@ -93,6 +93,7 @@ test('mời thành viên: link dùng một lần, đúng quyền, xóa là mất
   assert.equal(await as('/thresholds'), 200);
   assert.equal(await as('/thresholds', 'PUT', { light: { max: 90 } }), 403);
   assert.equal(await as('/cards'), 403);
+  assert.equal(await as('/cards/01020304', 'PUT', { name: 'x' }), 403);
   assert.equal(await as('/access'), 200);
   assert.equal(await as('/commands', 'POST', { target: 'rfidAdd', value: 'AABBCCDD' }), 403);
   assert.equal(await as('/commands', 'POST', { target: 'room1', value: true }), 202);

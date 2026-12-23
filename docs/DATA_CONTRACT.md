@@ -148,7 +148,7 @@ Thêm thẻ trùng, thêm khi đủ 10 thẻ, hoặc xóa thẻ không có thì 
 ```json
 {"logs": [{"id": 12, "ts": 1766400000000, "event": "RFID_GRANTED", "detail": "01020304", "door": true, "mode": "home", "who": "Thẻ của bố"}]}
 ```
-Mạch không biết ai gửi lệnh. Backend đối chiếu sự kiện với lệnh cùng loại gửi trong 10 giây trước đó.
+Backend biết ai gửi lệnh nhờ mạch luôn gửi `state` kèm `cmdId` và sự kiện do lệnh đó gây ra **sát nhau** (dưới 2 giây). Không ghép được thì `who` là `null`. Lệnh gửi bằng `X-API-Key` ghi là `Người lắp đặt`.
 
 **GET /api/alerts** – `endedAt` là `null` khi cảnh báo còn đang diễn ra.
 ```json

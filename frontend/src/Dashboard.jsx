@@ -41,7 +41,7 @@ const ranges = [
 /** Chèn điểm trống vào chỗ mạch mất kết nối, để biểu đồ đứt quãng thay vì nối thẳng qua. */
 function withGaps(points, minutes) {
   const step = minutes * 60_000 / POINTS
-  return points.flatMap((point, i) => i && point.ts - points[i - 1].ts > 2 * step ? [{ ts: points[i - 1].ts + step }, point] : [point])
+  return points.flatMap((point, i) => i && point.ts - points[i - 1].ts > 1.5 * step ? [{ ts: points[i - 1].ts + step }, point] : [point])
 }
 // Render đặt sau Cloudflare, gọi quá dày sẽ bị chặn (429), nên chỉ trạng thái hiện tại mới cần cập nhật nhanh.
 const LATEST_MS = 5000
@@ -92,6 +92,7 @@ export default function Dashboard({ client, demo, user, connection, onConnect, o
   const [metric, setMetric] = useState('temperature')
   const [range, setRange] = useState(ranges[0])
   const [asking, setAsking] = useState(null)
+  const [historyError, setHistoryError] = useState('')
   const [busyTarget, setBusyTarget] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -104,6 +105,7 @@ export default function Dashboard({ client, demo, user, connection, onConnect, o
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
+  useEffect(() => { window.scrollTo(0, 0) }, [tab])
   useEffect(() => {
     if (!notice) return undefined
     const timer = setTimeout(() => setNotice(''), 4200)
@@ -155,10 +157,12 @@ export default function Dashboard({ client, demo, user, connection, onConnect, o
     return startPolling(async (isActive) => {
       try {
         const past = await client.history(deviceId, range.minutes, POINTS)
-        if (isActive()) setRecords(past.points)
+        if (isActive()) { setRecords(past.points); setHistoryError('') }
       } catch (cause) {
-        if (isActive()) setNotice('Không tải được lịch sử: ' + cause.message)
+        if (isActive()) setHistoryError(cause.message)
+        return SLOW_MS // lỗi thì thử lại sớm, không chờ đủ 5 phút
       }
+      return undefined
     }, range.every)
   }, [client, demo, deviceId, refreshToken, historyOpen, range])
 
@@ -172,6 +176,9 @@ export default function Dashboard({ client, demo, user, connection, onConnect, o
   const allAlerts = demo ? visibleAlerts : alertList
   const currentMetric = sensors.find((item) => item.key === metric)
   const chart = demo ? records : withGaps(records ?? [], range.minutes)
+  // Trục luôn trải đủ khoảng đã chọn, để thấy cả lúc mạch đã tắt cho tới bây giờ.
+  const axisEnd = Math.ceil(now / 60_000) * 60_000
+  const axis = demo ? ['dataMin', 'dataMax'] : [axisEnd - range.minutes * 60_000, axisEnd]
   const axisTime = (ts) => range.minutes > 1440 ? dayMonth(ts) : clock(ts)
   const seen = !reachable ? 'Không liên lạc được máy chủ'
     : online ? 'Cập nhật lúc ' + clock(reading?.ts)
@@ -271,7 +278,7 @@ export default function Dashboard({ client, demo, user, connection, onConnect, o
             {visibleAlerts.length > 0 && <div className="alert"><AlertTriangle size={22} /><div><strong>{visibleAlerts.length} cảnh báo đang diễn ra</strong>{visibleAlerts.map((item) => <small key={item.id}>{sensors.find((sensor) => sensor.key === item.metric)?.label || item.metric}: {number(item.value)} / ngưỡng {number(item.threshold)}</small>)}</div></div>}
           </section>
           <section className="controls-panel" aria-label="Điều khiển thiết bị">
-            <div className="section-title"><h2>Kịch bản</h2><span>{modes[state?.mode] ?? ''}</span></div>
+            <div className="section-title"><h2>Kịch bản</h2>{modes[state?.mode] && <span className="mode">{modes[state.mode]}</span>}</div>
             <div className="scenes">{scenes.map((scene) => {
               const Icon = scene.icon
               return <button key={scene.key} type="button" className={state?.scene === scene.key ? 'on' : ''} aria-pressed={state?.scene === scene.key} disabled={!online || !!busyTarget} onClick={() => runScene(scene)}>
@@ -290,8 +297,8 @@ export default function Dashboard({ client, demo, user, connection, onConnect, o
       </>}
       {tab === 'history' && <>
         <p className="eyebrow">DỮ LIỆU THEO THỜI GIAN</p><h1>Lịch sử</h1><p className="sub">{demo ? 'Dữ liệu mô phỏng' : 'Số đo trung bình trong ' + range.text}</p>
-        <div className="card chart-card"><div className="section-title"><h2>Biểu đồ cảm biến</h2><span>{currentMetric.unit}</span></div>{!demo && <div className="metric-tabs" role="group" aria-label="Khoảng thời gian">{ranges.map((item) => <button key={item.minutes} aria-pressed={range === item} className={range === item ? 'selected' : ''} onClick={() => { if (range !== item) { setRange(item); setRecords(null) } }}>{item.label}</button>)}</div>}<div className="metric-tabs">{sensors.map((item) => <button key={item.key} className={metric === item.key ? 'selected' : ''} onClick={() => setMetric(item.key)}>{item.label}</button>)}</div><div className="chart">{records?.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chart} margin={{ top: 20, right: 4, left: -24, bottom: 0 }}><CartesianGrid stroke="#e9edf3" vertical={false} /><XAxis dataKey="ts" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={axisTime} tick={{ fontSize: 10 }} minTickGap={20} axisLine={false} tickLine={false} /><YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} /><Tooltip labelFormatter={whenText} formatter={(value) => [number(value, metric === 'light' ? 0 : 1) + ' ' + currentMetric.unit, currentMetric.label]} /><Area type="monotone" dataKey={metric} stroke={currentMetric.color} strokeWidth={3} fill={currentMetric.fill} connectNulls={false} /></AreaChart></ResponsiveContainer> : <p className="empty-chart">{records ? 'Không có dữ liệu trong khoảng này' : 'Đang tải…'}</p>}</div></div>
-        <div className="section-title"><h2>Ghi nhận gần đây</h2></div><div className="readings">{[...records ?? []].reverse().slice(0, 8).map((item, i) => <div key={item.ts + '-' + i}><span>{whenText(item.ts)}</span><strong>{number(item.temperature, 1)}°C</strong><strong>{number(item.humidity, 1)}%</strong><strong>{number(item.light)}% sáng</strong></div>)}{records?.length === 0 && <p className="empty-chart">Chưa có bản ghi</p>}</div>
+        <div className="card chart-card"><div className="section-title"><h2>Biểu đồ cảm biến</h2><span>{currentMetric.unit}</span></div>{!demo && <div className="metric-tabs" role="group" aria-label="Khoảng thời gian">{ranges.map((item) => <button key={item.minutes} aria-pressed={range === item} className={range === item ? 'selected' : ''} onClick={() => { if (range !== item) { setRange(item); setRecords(null) } }}>{item.label}</button>)}</div>}<div className="metric-tabs">{sensors.map((item) => <button key={item.key} className={metric === item.key ? 'selected' : ''} onClick={() => setMetric(item.key)}>{item.label}</button>)}</div><div className="chart">{records?.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chart} margin={{ top: 20, right: 4, left: -24, bottom: 0 }}><CartesianGrid stroke="#e9edf3" vertical={false} /><XAxis dataKey="ts" type="number" scale="time" allowDataOverflow domain={axis} tickFormatter={axisTime} tick={{ fontSize: 10 }} minTickGap={20} axisLine={false} tickLine={false} /><YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} /><Tooltip labelFormatter={whenText} formatter={(value) => [number(value, metric === 'light' ? 0 : 1) + ' ' + currentMetric.unit, currentMetric.label]} /><Area type="monotone" isAnimationActive={false} dataKey={metric} stroke={currentMetric.color} strokeWidth={3} fill={currentMetric.fill} connectNulls={false} /></AreaChart></ResponsiveContainer> : <p className="empty-chart">{historyError ? historyError + '. Đang thử lại…' : records ? 'Không có dữ liệu trong khoảng này' : 'Đang tải…'}</p>}</div></div>
+        {range.minutes === 60 && <><div className="section-title"><h2>Ghi nhận gần đây</h2></div><div className="readings">{[...records ?? []].reverse().slice(0, 8).map((item, i) => <div key={item.ts + '-' + i}><span>{whenText(item.ts)}</span><strong>{number(item.temperature, 1)}°C</strong><strong>{number(item.humidity, 1)}%</strong><strong>{number(item.light)}% sáng</strong></div>)}{records?.length === 0 && <p className="empty-chart">Chưa có bản ghi</p>}</div></>}
       </>}
       {tab === 'alerts' && <>
         <p className="eyebrow">THEO DÕI BẤT THƯỜNG</p><h1>Cảnh báo</h1><p className="sub">{demo ? 'Cảnh báo mô phỏng' : 'Những lần số đo vượt ngưỡng'}</p>

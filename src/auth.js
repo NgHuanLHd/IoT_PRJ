@@ -112,7 +112,7 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
   async function identify(req) {
     if (req.get('X-API-Key') !== undefined) {
       await checkKey(req, 'Sai X-API-Key');
-      return { id: null, name: 'API key', role: 'owner' };
+      return { id: null, name: 'Người lắp đặt', role: 'owner' };
     }
     const token = /^Bearer (\S+)$/.exec(req.get('Authorization') ?? '')?.[1];
     if (!token) throw new HttpError(401, 'Chưa đăng nhập');

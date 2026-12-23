@@ -110,7 +110,7 @@ Mock dùng mã `mock-01`, mạch thật dùng `esp32-01`, nên hai bên không l
 | `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` | Giống cấu hình `.env` của Backend |
 | `API_KEY` | Chuỗi ngẫu nhiên dài từ 32 ký tự. Dùng để tạo tài khoản chủ nhà lần đầu; giữ kín như mật khẩu |
 
-4. Có thể dùng dịch vụ giám sát (ví dụ UptimeRobot) để gọi `https://<ten-service>.onrender.com/api/health` mỗi 5 phút, nếu phù hợp với chính sách dịch vụ. Theo hướng dẫn ban đầu, gói miễn phí tự ngủ sau 15 phút không có request; khi Backend ngủ, Backend không nghe MQTT.
+4. **Bắt buộc** đặt dịch vụ giám sát (ví dụ UptimeRobot) gọi `https://<ten-service>.onrender.com/api/health` mỗi 5 phút. Gói miễn phí tự ngủ sau 15 phút không có request; trong lúc ngủ, Backend không nghe MQTT nên số đo và các lần mở cửa sẽ **không được ghi lại**.
 
 Backend hiện tại: <https://iot-prj-smarthome.onrender.com>.
 

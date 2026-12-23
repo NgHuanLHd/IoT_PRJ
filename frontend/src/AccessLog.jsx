@@ -6,12 +6,13 @@ import { startPolling } from './lib/polling'
 const REFRESH_MS = 10_000
 const STEP = 50
 const MAX = 500
+const ending = (uid) => uid ? ' (mã ••' + uid.slice(-4) + ')' : '' // thành viên không nhận được mã thẻ
 const describe = {
-  RFID_GRANTED: ({ who }) => [DoorOpen, (who ?? 'Thẻ chưa đặt tên') + ' quẹt thẻ mở cửa'],
+  RFID_GRANTED: ({ who }) => [DoorOpen, 'Mở cửa bằng ' + (who ? `“${who}”` : 'thẻ chưa đặt tên')],
   RFID_DENIED: () => [Ban, 'Thẻ lạ bị từ chối', 'warn'],
   RFID_LOCKOUT: () => [Ban, 'Quẹt thẻ lạ 3 lần liền, đầu đọc tạm khóa 15 giây', 'warn'],
-  RFID_CARD_ADDED: ({ who }) => [IdCard, who ? who + ' thêm một thẻ' : 'Có thẻ được thêm tại mạch'],
-  RFID_CARD_REMOVED: ({ who }) => [IdCard, who ? who + ' xóa một thẻ' : 'Có thẻ bị xóa tại mạch'],
+  RFID_CARD_ADDED: ({ who, detail }) => [IdCard, (who ? who + ' thêm một thẻ' : 'Có thẻ được thêm tại mạch') + ending(detail)],
+  RFID_CARD_REMOVED: ({ who, detail }) => [IdCard, (who ? who + ' xóa một thẻ' : 'Có thẻ bị xóa tại mạch') + ending(detail)],
   REMOTE_OPEN: ({ who }) => [DoorOpen, (who ?? 'Không rõ ai') + ' mở cửa từ xa'],
   REMOTE_CLOSE: ({ who }) => [DoorClosed, (who ?? 'Không rõ ai') + ' đóng cửa từ xa'],
   LOCAL_OPEN: () => [DoorOpen, 'Mở cửa bằng nút trong nhà'],
@@ -49,7 +50,7 @@ export default function AccessLog({ client, deviceId, demo }) {
     days.at(-1).items.push(log)
   }
   return <>
-    <p className="eyebrow">AI RA, AI VÀO</p><h1>Nhật ký cửa</h1><p className="sub">{demo ? 'Dữ liệu mô phỏng' : 'Mỗi lần mở cửa, đóng cửa và quẹt thẻ'}</p>
+    <p className="eyebrow">AI RA, AI VÀO</p><h1>Nhật ký cửa</h1><p className="sub">{demo ? 'Dữ liệu mô phỏng' : 'Các lần mở cửa, đóng cửa và quẹt thẻ, ghi lại khi máy chủ đang chạy'}</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     {!logs && !error && <p className="empty-chart">Đang tải…</p>}
     {logs?.length === 0 && <div className="card empty-alerts log-empty">Chưa có ai ra vào.</div>}

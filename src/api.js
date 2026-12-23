@@ -74,7 +74,6 @@ export function createApi({ db, mqtt, apiKey, trustProxy, defaultDeviceId }) {
     await checkCard(deviceId, target, value);
     const command = { cmdId: randomBytes(4).toString('hex'), deviceId, target, value, ts: Date.now(), sentBy: req.user.name };
     if (!mqtt.connected) throw new HttpError(503, 'Backend chưa kết nối được MQTT broker');
-    if (target === 'rfidAdd') await db.deleteCardName(deviceId, value); // thẻ thêm lại không mang tên của chủ cũ
     await db.addCommand(command); // lưu trước khi gửi, vì mạch có thể trả lời rất nhanh
     await mqtt.sendCommand(command);
     res.status(202).json(await db.command(command.cmdId));

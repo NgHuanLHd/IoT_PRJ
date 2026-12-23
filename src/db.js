@@ -144,11 +144,9 @@ export async function openDb({ databaseUrl, path }) {
     addCommand: (c) => query(
       'INSERT INTO commands (cmd_id, device_id, target, value, ts, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
       [c.cmdId, c.deviceId, c.target, JSON.stringify(c.value), c.ts, c.sentBy]),
-    /** Ai vừa gửi lệnh này? null nếu không có lệnh nào trong khoảng chờ. */
-    commandSender: async (deviceId, target, value, ts) => (await first(
-      `SELECT sent_by AS "sentBy" FROM commands
-        WHERE device_id = ? AND target = ? AND value = ? AND ts >= ? ORDER BY ts DESC LIMIT 1`,
-      [deviceId, target, JSON.stringify(value), ts - COMMAND_TIMEOUT_MS]))?.sentBy ?? null,
+    commandSender: (deviceId, cmdId) => first(
+      'SELECT target, value, sent_by AS "sentBy" FROM commands WHERE device_id = ? AND cmd_id = ?',
+      [deviceId, cmdId]),
     async command(cmdId) {
       const r = await first('SELECT * FROM commands WHERE cmd_id = ?', [cmdId]);
       if (!r) return null;
@@ -159,9 +157,11 @@ export async function openDb({ databaseUrl, path }) {
       'UPDATE commands SET done_at = ? WHERE cmd_id = ? AND device_id = ? AND done_at IS NULL',
       [ts, cmdId, deviceId]),
 
-    addAccess: (deviceId, ts, a) => query(
-      'INSERT INTO access_logs (device_id, ts, event, detail, door, mode, who) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [deviceId, ts, a.event, a.detail, a.door === null ? null : Number(a.door), a.mode, a.who]),
+    addAccess: async (deviceId, ts, a) => (await first(
+      `INSERT INTO access_logs (device_id, ts, event, detail, door, mode, who)
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [deviceId, ts, a.event, a.detail, a.door === null ? null : Number(a.door), a.mode, a.who])).id,
+    setWho: (id, who) => query('UPDATE access_logs SET who = ? WHERE id = ?', [who, id]),
     access: async (deviceId, limit) => (await query(
       'SELECT id, ts, event, detail, door, mode, who FROM access_logs WHERE device_id = ? ORDER BY id DESC LIMIT ?',
       [deviceId, limit])).map((r) => ({ ...r, door: toBool(r.door) })),

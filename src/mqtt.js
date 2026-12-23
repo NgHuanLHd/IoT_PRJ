@@ -3,6 +3,8 @@ import mqtt from 'mqtt';
 import { checkAlerts } from './alerts.js';
 import { TOPIC_ROOT, parseAccess, parseState, parseTelemetry, parseTopic, topic } from './contract.js';
 
+const PAIR_MS = 2000; // state và sự kiện của cùng một lệnh tới cách nhau không quá mức này
+
 export function connectMqtt({ url, username, password }, db) {
   const client = mqtt.connect(url, {
     username: username || undefined,
@@ -13,16 +15,20 @@ export function connectMqtt({ url, username, password }, db) {
   const publish = (deviceId, kind, data) =>
     client.publishAsync(topic(deviceId, kind), JSON.stringify(data), { qos: 1 });
 
-  // Mạch không biết ai gửi lệnh, nên đối chiếu với lệnh backend vừa gửi. Ghi luôn tên vào nhật ký:
-  // sau này xóa thành viên hay đổi tên thẻ thì nhật ký cũ vẫn đúng.
-  async function whoDid(deviceId, { event, detail }, ts) {
-    if (event === 'RFID_GRANTED') return (await db.cardNames(deviceId)).get(detail) ?? null;
-    const command = {
+  // Sự kiện ra vào không kèm mã lệnh, nhưng firmware luôn gửi state kèm cmdId và sự kiện do lệnh đó gây ra sát
+  // nhau. Ghép cặp hai bản tin là biết đúng ai gửi, kể cả khi hai người bấm gần như cùng lúc. MQTT không hứa giữ
+  // thứ tự giữa hai topic nên bản tin nào tới trước cũng ghép được. Không ghép được thì để trống, không đoán.
+  // Tên được ghi luôn vào nhật ký: sau này xóa thành viên hay đổi tên thẻ thì nhật ký cũ vẫn đúng.
+  const waiting = new Map(); // mã thiết bị -> { command, event } chưa ghép được
+  const slot = (deviceId) => waiting.get(deviceId) ?? waiting.set(deviceId, {}).get(deviceId);
+  const same = (a, b) => a && b && a.target === b.target && a.value === b.value && Math.abs(a.ts - b.ts) <= PAIR_MS;
+  const cause = ({ event, detail }, ts) => {
+    const [target, value] = {
       REMOTE_OPEN: ['door', true], REMOTE_CLOSE: ['door', false], SCENE_OPEN: ['scene', detail],
       RFID_CARD_ADDED: ['rfidAdd', detail], RFID_CARD_REMOVED: ['rfidRemove', detail],
-    }[event];
-    return command ? db.commandSender(deviceId, ...command, ts) : null;
-  }
+    }[event] ?? [];
+    return target && { target, value: JSON.stringify(value), ts };
+  };
 
   const handlers = {
     async telemetry(deviceId, data, ts) {
@@ -38,13 +44,35 @@ export function connectMqtt({ url, username, password }, db) {
       const state = parseState(data);
       if (!state) return false;
       await db.setState(deviceId, ts, state);
-      if (typeof data.cmdId === 'string') await db.commandDone(deviceId, data.cmdId, ts);
+      // Thẻ đã bị xóa thì bỏ tên, để sau này thêm lại không mang tên của chủ cũ.
+      for (const uid of (await db.cardNames(deviceId)).keys()) {
+        if (!state.rfidCards.includes(uid)) await db.deleteCardName(deviceId, uid);
+      }
+      const pair = slot(deviceId);
+      pair.command = null;
+      if (typeof data.cmdId !== 'string') return;
+      await db.commandDone(deviceId, data.cmdId, ts);
+      const sent = await db.commandSender(deviceId, data.cmdId);
+      if (!sent) return;
+      const command = { ...sent, ts };
+      if (same(command, pair.event)) {
+        await db.setWho(pair.event.id, command.sentBy);
+        pair.event = null;
+      } else pair.command = command;
     },
     async access(deviceId, data, ts) {
       const event = parseAccess(data);
       if (!event) return false;
-      await db.addAccess(deviceId, ts, { ...event, who: await whoDid(deviceId, event, ts) });
-      if (event.event === 'RFID_CARD_REMOVED') await db.deleteCardName(deviceId, event.detail);
+      if (event.event === 'RFID_GRANTED') {
+        await db.addAccess(deviceId, ts, { ...event, who: (await db.cardNames(deviceId)).get(event.detail) ?? null });
+        return;
+      }
+      const pair = slot(deviceId);
+      const wanted = cause(event, ts);
+      const found = same(wanted, pair.command);
+      const id = await db.addAccess(deviceId, ts, { ...event, who: found ? pair.command.sentBy : null });
+      if (found) pair.command = null;
+      else if (wanted) pair.event = { ...wanted, id };
     },
     async status(deviceId, data) {
       if (typeof data?.online !== 'boolean') return false;

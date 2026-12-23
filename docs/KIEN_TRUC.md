@@ -3,8 +3,8 @@
 ```mermaid
 flowchart LR
   subgraph TV1[TV1 - Phần cứng]
-    S[Cảm biến] --> E[ESP32]
-    E --> A[Đèn, quạt, cửa, còi]
+    S[Nhiệt/ẩm, ánh sáng, đầu đọc RFID, nút bấm] --> E[ESP32]
+    E --> A[4 đèn, cửa servo, màn hình LCD]
   end
   subgraph TV2[TV2 - Backend]
     B[(MQTT Broker)]
@@ -16,7 +16,7 @@ flowchart LR
     W[Web / App]
   end
   M[mock.js] -. thay mạch khi phát triển .-> B
-  E -- telemetry, state, status --> B
+  E -- telemetry, state, status, access --> B
   B -- command --> E
   B <--> N
   W -- REST API --> N
@@ -49,6 +49,7 @@ sequenceDiagram
 | `telemetry` | mọi lần đo, kèm thời gian server nhận |
 | `devices` | online/offline và trạng thái thiết bị mới nhất |
 | `commands` | lệnh đã gửi và thời điểm mạch xác nhận |
+| `access_logs` | quẹt thẻ, mở/đóng cửa |
 | `alerts` | cảnh báo, thời điểm bắt đầu và kết thúc |
 | `thresholds` | ngưỡng min/max từng cảm biến |
 
@@ -58,5 +59,6 @@ sequenceDiagram
 - **Backend gắn thời gian:** mạch không cần đồng bộ giờ.
 - **`command` không retain:** mạch khởi động lại không chạy nhầm lệnh cũ, ví dụ tự mở cửa.
 - **Lệnh có `cmdId`:** phân biệt "đã gửi" với "mạch đã làm".
+- **Mã thẻ RFID chỉ xem được khi có khóa:** ai biết mã thẻ có thể sao chép thẻ để mở cửa.
 - **Cảnh báo có khoảng trễ:** giá trị dao động quanh ngưỡng không tạo hàng loạt cảnh báo.
 - **PostgreSQL khi deploy, SQLite trên máy:** ổ đĩa Render miễn phí bị xóa khi khởi động lại; còn khi phát triển thì không phải cài database.

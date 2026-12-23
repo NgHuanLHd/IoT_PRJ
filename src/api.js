@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
-import { ACTUATORS, NUMERIC_SENSORS } from './contract.js';
+import { MAX_CARDS, NUMERIC_SENSORS, parseCommand } from './contract.js';
 
 const STALE_MS = 15_000;
 
@@ -33,12 +33,24 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
     next();
   };
 
+  // Mạch không trả lời khi thêm/xóa thẻ thất bại, nên báo lỗi sớm thay vì để người dùng chờ timeout.
+  async function checkCard(deviceId, target, uid) {
+    if (target !== 'rfidAdd' && target !== 'rfidRemove') return;
+    const cards = (await db.device(deviceId)).state?.rfidCards;
+    if (!cards) return; // chưa từng nhận trạng thái, để mạch tự quyết định
+    const exists = cards.includes(uid);
+    if (target === 'rfidRemove' && !exists) throw new HttpError(400, 'Thẻ này không có trong danh sách');
+    if (target === 'rfidAdd' && exists) throw new HttpError(400, 'Thẻ này đã có trong danh sách');
+    if (target === 'rfidAdd' && cards.length >= MAX_CARDS) throw new HttpError(400, `Đã đủ ${MAX_CARDS} thẻ`);
+  }
+
   app.get('/api/health', (req, res) => res.json({ ok: true, mqttConnected: mqtt.connected }));
 
   app.get('/api/latest', async (req, res) => {
     const deviceId = deviceOf(req);
     const telemetry = await db.latest(deviceId);
     const { online, state } = await db.device(deviceId);
+    if (state) delete state.rfidCards; // API này không cần khóa, mã thẻ chỉ có ở /api/cards
     const fresh = telemetry !== null && Date.now() - telemetry.ts <= STALE_MS;
     res.json({ deviceId, online: online && fresh, telemetry, state });
   });
@@ -51,10 +63,11 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
   });
 
   app.post('/api/commands', requireKey, async (req, res) => {
-    const { target, value } = req.body ?? {};
-    if (!ACTUATORS.includes(target)) throw new HttpError(400, `target phải là một trong: ${ACTUATORS.join(', ')}`);
-    if (typeof value !== 'boolean') throw new HttpError(400, 'value phải là true hoặc false');
-    const command = { cmdId: randomBytes(4).toString('hex'), deviceId: deviceOf(req), target, value, ts: Date.now() };
+    const { target, value, error } = parseCommand(req.body);
+    if (error) throw new HttpError(400, error);
+    const deviceId = deviceOf(req);
+    await checkCard(deviceId, target, value);
+    const command = { cmdId: randomBytes(4).toString('hex'), deviceId, target, value, ts: Date.now() };
     if (!mqtt.connected) throw new HttpError(503, 'Backend chưa kết nối được MQTT broker');
     await db.addCommand(command); // lưu trước khi gửi, vì mạch có thể trả lời rất nhanh
     await mqtt.sendCommand(command);
@@ -65,6 +78,17 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
     const command = await db.command(req.params.cmdId);
     if (!command) throw new HttpError(404, 'Không tìm thấy lệnh');
     res.json(command);
+  });
+
+  app.get('/api/cards', requireKey, async (req, res) => {
+    const deviceId = deviceOf(req);
+    const { state } = await db.device(deviceId);
+    res.json({ deviceId, max: MAX_CARDS, cards: state?.rfidCards ?? [] });
+  });
+
+  app.get('/api/access', requireKey, async (req, res) => {
+    const limit = intParam(req.query, 'limit', 50, 500);
+    res.json({ logs: await db.access(deviceOf(req), limit) });
   });
 
   app.get('/api/alerts', async (req, res) => {

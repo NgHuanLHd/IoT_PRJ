@@ -61,7 +61,7 @@ npm start
 npm run mock
 ```
 
-Mở <http://localhost:3000/api/latest> để xem dữ liệu.
+Mở <http://localhost:3000/api/latest?deviceId=mock-01> để xem dữ liệu.
 
 Chạy lệnh sau để kiểm thử toàn luồng:
 
@@ -91,7 +91,7 @@ Gửi thông tin kết nối cho TV1 và TV3 qua tin nhắn riêng, không đưa
 | API Key | Không cần cho kết nối MQTT | `API_KEY` do TV2 cung cấp nếu Backend có đặt |
 | Chứng chỉ CA | Tải ở trang Overview, nạp bằng `setCACert()` | Không cần cấu hình chứng chỉ MQTT |
 
-Khi mạch thật đã chạy thì **tắt Mock**. Nếu cả hai cùng gửi dữ liệu vào `esp32-01`, dữ liệu sẽ bị trộn.
+Mock dùng mã `mock-01`, mạch thật dùng `esp32-01`, nên hai bên không lẫn dữ liệu. Muốn đổi mã của mock thì đặt `MOCK_DEVICE_ID`.
 
 ### 3.3. Deploy Backend lên Render (link cố định)
 
@@ -119,6 +119,7 @@ Lưu ý:
 - Theo hướng dẫn ban đầu, PostgreSQL miễn phí hết hạn sau 30 ngày kể từ lúc tạo. TV2 cần kiểm tra chính sách và thời hạn thực tế của dịch vụ đang sử dụng.
 - Nếu triển khai bằng URL repository công khai và không có tự động deploy, vào service, chọn **Manual Deploy** khi cần cập nhật Backend.
 - Chỉ chạy một Backend với cùng Broker Cloud. Khi đã có bản trên Render thì không chạy thêm `npm start` với cùng Broker, tránh xử lý dữ liệu và gửi cảnh báo trùng.
+- Code mới không dùng được database kiểu cũ (v1): backend sẽ dừng và báo lỗi. Khi đó tạo database mới, hoặc xóa file SQLite trong `data/`.
 - Không ghi `API_KEY`, mật khẩu MQTT hoặc `DATABASE_URL` thật vào mã nguồn.
 - Chỉ cần link tạm từ máy cá nhân thì có thể dùng `cloudflared tunnel --url http://localhost:3000` (cần cài cloudflared trước).
 - Các thông tin về gói dịch vụ, hạn mức, giao diện quản trị và phiên bản Node.js ở trên được giữ theo hướng dẫn của TV2; cần kiểm tra lại khi triển khai mới.
@@ -138,12 +139,12 @@ Mã nguồn Frontend được đặt trong thư mục `frontend/`, tách riêng 
 
 ### 4.2. Chức năng
 
-- Giám sát nhiệt độ, độ ẩm, khí gas và ánh sáng.
+- Giám sát nhiệt độ, độ ẩm và ánh sáng.
 - Theo dõi trạng thái kết nối và trạng thái thiết bị.
-- Điều khiển đèn, quạt, cửa và còi.
+- Điều khiển đèn 3 phòng, đèn ngoài trời (bật tay hoặc tự động) và cửa.
 - Hiển thị biểu đồ lịch sử dữ liệu cảm biến.
 - Theo dõi cảnh báo và cấu hình ngưỡng cảnh báo.
-- Cấu hình địa chỉ Backend và API Key tại màn hình Kết nối.
+- Cấu hình địa chỉ Backend, mã thiết bị và API Key tại màn hình Kết nối.
 - Đồng bộ dữ liệu và trạng thái thiết bị giữa Web và ứng dụng Android thông qua Backend chung.
 
 ### 4.3. Chạy giao diện Web
@@ -169,12 +170,13 @@ https://iot-prj-smarthome.onrender.com
 Vào mục **Kết nối** trên giao diện:
 
 1. Kiểm tra URL Backend (chỉ nhập URL gốc, không thêm `/api`).
-2. Nhập API Key do TV2 cung cấp nếu Backend yêu cầu xác thực thao tác điều khiển hoặc cập nhật ngưỡng.
-3. Lưu cấu hình và kiểm tra dữ liệu tại màn hình Tổng quan.
+2. Chọn mã thiết bị: `esp32-01` cho mạch thật, `mock-01` khi thử với Mock.
+3. Nhập API Key do TV2 cung cấp nếu Backend yêu cầu xác thực thao tác điều khiển hoặc cập nhật ngưỡng.
+4. Lưu cấu hình và kiểm tra dữ liệu tại màn hình Tổng quan.
 
 Không cần chạy Backend local nếu đang sử dụng Backend Render.
 
-Nếu muốn kiểm thử toàn bộ hệ thống local, chạy Backend, Broker và Mock theo mục 3.1 rồi nhập `http://localhost:3000` vào mục Kết nối trên Web. Backend cần cho phép request từ origin của Web nếu hai dịch vụ khác origin.
+Nếu muốn kiểm thử toàn bộ hệ thống local, chạy Backend, Broker và Mock theo mục 3.1 rồi nhập `http://localhost:3000` và mã thiết bị `mock-01` vào mục Kết nối trên Web. Backend cần cho phép request từ origin của Web nếu hai dịch vụ khác origin.
 
 Có thể cấu hình URL mặc định bằng cách copy `frontend/.env.example` thành `frontend/.env` và chỉnh `VITE_API_BASE_URL`. Không đưa API Key thật vào biến môi trường của Vite vì các biến `VITE_` có thể xuất hiện trong bản build phía client.
 
@@ -241,7 +243,7 @@ Có thể chuyển file APK sang điện thoại và cài đặt thủ công. An
 
 ### 4.6. REST API sử dụng trong Frontend
 
-Thiết bị mặc định: `esp32-01`. Màn hình Web và Android dùng chung các hàm gọi API trong `frontend/src/lib/api.js`.
+Thiết bị mặc định: `esp32-01`, đổi được trong mục Kết nối. Trạng thái hiện tại cập nhật mỗi 5 giây; cảnh báo và lịch sử mỗi 30 giây, để không bị Render chặn vì gọi quá dày. Màn hình Web và Android dùng chung các hàm gọi API trong `frontend/src/lib/api.js`.
 
 | Phương thức | Endpoint | Chức năng | API Key |
 | --- | --- | --- | --- |
@@ -257,12 +259,12 @@ Ví dụ dữ liệu gửi khi bật đèn:
 
 ```json
 {
-  "target": "lamp",
+  "target": "room1",
   "value": true
 }
 ```
 
-Các thiết bị điều khiển: `lamp`, `fan`, `door`, `buzzer`.
+Các thiết bị điều khiển: `room1`, `room2`, `room3`, `outdoor`, `outdoorAuto`, `door` (tự đóng sau 5 giây).
 
 Frontend gửi header `X-API-Key` khi gọi các API ghi dữ liệu cần xác thực. Xem [DATA_CONTRACT.md](docs/DATA_CONTRACT.md) để biết chuẩn dữ liệu chung và [Frontend README](frontend/README.md) để biết hướng dẫn chi tiết.
 
@@ -300,15 +302,15 @@ npm run dev
 ```
 
 5. Mở Web tại địa chỉ Vite hiển thị và mở ứng dụng Android đã cài trên điện thoại.
-6. Kiểm tra cả hai cùng kết nối Backend Render, cùng thiết bị `esp32-01`, nhập API Key nếu cần điều khiển.
+6. Kiểm tra cả hai cùng kết nối Backend Render, cùng mã thiết bị `mock-01`, nhập API Key nếu cần điều khiển.
 7. Kiểm tra dữ liệu cảm biến, trạng thái thiết bị, biểu đồ, cảnh báo và chức năng điều khiển.
-8. Thử bật/tắt đèn hoặc quạt từ Web, sau đó quan sát trạng thái trên Android; tiếp tục thử theo chiều ngược lại.
+8. Thử bật/tắt đèn hoặc mở cửa từ Web, sau đó quan sát trạng thái trên Android; tiếp tục thử theo chiều ngược lại.
 
-Trong chế độ này không cần chạy `npm run broker` hoặc `npm start` trên máy cá nhân. Chỉ chạy một Mock cho cùng deviceId và không chạy đồng thời ESP32 thật.
+Trong chế độ này không cần chạy `npm run broker` hoặc `npm start` trên máy cá nhân. Mỗi lúc chỉ một người chạy Mock.
 
 ### 5.2. Demo bằng ESP32 thật
 
-1. Dừng Mock bằng `Ctrl+C` nếu đang chạy.
+1. Đổi mã thiết bị trong mục Kết nối về `esp32-01` nếu trước đó dùng Mock.
 2. Cấp nguồn cho ESP32, kiểm tra kết nối Wi-Fi và MQTT Cloud.
 3. Kiểm tra Backend Render đang hoạt động và có dữ liệu từ ESP32.
 4. Chạy Web theo mục 4.3 và mở ứng dụng Android trên điện thoại.
@@ -316,7 +318,7 @@ Trong chế độ này không cần chạy `npm run broker` hoặc `npm start` t
 6. Gửi lệnh điều khiển từ Web hoặc Android, quan sát thiết bị thật và trạng thái phản hồi trên giao diện còn lại.
 7. Kiểm tra lịch sử dữ liệu và cảnh báo nếu có điều kiện phát sinh cảnh báo phù hợp.
 
-Không chạy thêm Backend local với cùng MQTT Broker Cloud. Không chạy Mock và ESP32 thật đồng thời với cùng `deviceId`.
+Không chạy thêm Backend local với cùng MQTT Broker Cloud.
 
 ### 5.3. Các thành phần cần bật khi demo
 
@@ -349,6 +351,7 @@ IoT_PRJ/
 │   ├── api.js
 │   └── db.js
 ├── test/
+├── firmware/
 ├── frontend/
 │   ├── android/
 │   ├── public/
@@ -386,6 +389,7 @@ Các file và thư mục chính:
 | `scripts/mock.js` | Giả lập mạch ESP32 |
 | `scripts/broker.js` | Broker nội bộ để phát triển |
 | `test/` | Kiểm thử Backend |
+| `firmware/` | Code ESP32 của TV1 |
 | `frontend/` | Mã nguồn Web và Android |
 | `frontend/src/App.jsx` | Giao diện và logic ứng dụng |
 | `frontend/src/App.css` | Thiết kế giao diện |
@@ -395,8 +399,6 @@ Các file và thư mục chính:
 | `frontend/capacitor.config.json` | Cấu hình Capacitor |
 | `frontend/.env.example` | Cấu hình URL Backend mẫu |
 | `frontend/README.md` | Hướng dẫn chi tiết Frontend |
-
-Cây thư mục trên liệt kê các thành phần chính của Backend và Frontend; phần Firmware sẽ được bổ sung theo cấu trúc do TV1 bàn giao.
 
 ## 7. Quy trình làm việc nhóm với Git
 

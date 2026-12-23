@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { Copy, LogOut, Share2, UserPlus } from 'lucide-react'
+import Cards from './Cards'
 import ConnectionForm from './ConnectionForm'
+import { whenText } from './lib/format'
 import { defaultConnection } from './lib/storage'
 import { Confirm, Field, Form, PasswordField } from './ui'
 
@@ -12,13 +14,12 @@ function inviteLink(code, baseUrl) {
   const online = Capacitor.isNativePlatform() || (isLocal(location.hostname) && !isLocal(new URL(baseUrl).hostname))
   return `${online ? WEB_URL : location.origin}/#invite=${code}`
 }
-const when = (ts) => new Date(ts).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
 
 function LinkBox({ invite: { code, name, expiresAt, reset }, baseUrl, onClose }) {
   const [copyNote, setCopyNote] = useState('')
   const box = useRef(null)
   const link = inviteLink(code, baseUrl)
-  useEffect(() => { box.current.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [])
+  useEffect(() => { box.current.scrollIntoView({ block: 'center' }) }, [])
   async function copy() {
     try {
       await navigator.clipboard.writeText(link)
@@ -30,7 +31,7 @@ function LinkBox({ invite: { code, name, expiresAt, reset }, baseUrl, onClose })
   return <div className="link-box" role="status" ref={box}>
     <strong>{reset ? 'Link đặt lại mật khẩu của ' : 'Link mời '}{name}</strong>
     <input readOnly value={link} aria-label="Link" onFocus={(event) => event.target.select()} />
-    <small>Chỉ gửi riêng cho {name}: ai mở link trước thì người đó vào được. Dùng một lần, hết hạn lúc {when(expiresAt)}. Đóng khung này thì không xem lại được link.</small>
+    <small>Chỉ gửi riêng cho {name}: ai mở link trước thì người đó vào được. Dùng một lần, hết hạn lúc {whenText(expiresAt)}. Đóng khung này thì không xem lại được link.</small>
     <div className="row-buttons">
       <button type="button" className="soft" onClick={copy}><Copy size={16} />Sao chép</button>
       {navigator.share && <button type="button" className="soft" onClick={() => navigator.share({ title: 'Nhà thông minh', url: link }).catch(() => {})}><Share2 size={16} />Gửi</button>}
@@ -79,7 +80,7 @@ function Members({ client, baseUrl, notify }) {
         </li>)}
         {data.invites.map((invite) => <li key={'i' + invite.id} className="pending">
           <div className="avatar">{invite.name[0].toUpperCase()}</div>
-          <div><strong>{invite.name}</strong><small>{invite.reset ? 'Chờ đặt lại mật khẩu' : 'Chưa nhận lời mời'} · hết hạn {when(invite.expiresAt)}</small></div>
+          <div><strong>{invite.name}</strong><small>{invite.reset ? 'Chờ đặt lại mật khẩu' : 'Chưa nhận lời mời'} · hết hạn {whenText(invite.expiresAt)}</small></div>
           <div className="row-buttons"><button type="button" className="soft" disabled={!!busy} onClick={() => run('cancel' + invite.id, async () => {
             await client.cancelInvite(invite.id)
             setLink((shown) => shown?.id === invite.id ? null : shown)
@@ -103,7 +104,7 @@ function Members({ client, baseUrl, notify }) {
   </section>
 }
 
-export default function Account({ client, user, demo, connection, onConnect, onSignOut, notify }) {
+export default function Account({ client, user, demo, connection, online, onConnect, onSignOut, notify }) {
   const owner = user.role === 'owner'
   if (demo) {
     return <>
@@ -119,6 +120,7 @@ export default function Account({ client, user, demo, connection, onConnect, onS
       <button type="button" className="soft" onClick={onSignOut}><LogOut size={16} />Đăng xuất</button>
     </div>
     {owner && <Members client={client} baseUrl={connection.baseUrl} notify={notify} />}
+    {owner && <Cards client={client} deviceId={connection.deviceId} online={online} notify={notify} />}
     <details className="card fold"><summary>Đổi mật khẩu</summary>
       <Form action="Đổi mật khẩu" onSubmit={async (body, form) => {
         await client.changePassword(body)

@@ -110,7 +110,8 @@ API có dấu 👑 chỉ chủ nhà gọi được, thành viên nhận `403`.
 | `POST /api/commands` | gửi lệnh điều khiển (`rfidAdd`, `rfidRemove` 👑) |
 | `GET /api/commands/:cmdId` | xem lệnh đã được mạch thực hiện chưa |
 | `GET /api/cards` 👑 | danh sách thẻ RFID |
-| `GET /api/access?limit=50` 👑 | nhật ký ra vào, mới nhất trước |
+| `PUT /api/cards/:uid` 👑 | đặt tên thẻ |
+| `GET /api/access?limit=50` | nhật ký ra vào, mới nhất trước |
 | `GET /api/alerts?active=true&limit=50` | danh sách cảnh báo, mới nhất trước |
 | `GET /api/thresholds` | xem ngưỡng |
 | `PUT /api/thresholds` 👑 | đổi ngưỡng |
@@ -138,12 +139,16 @@ API có dấu 👑 chỉ chủ nhà gọi được, thành viên nhận `403`.
 `status`: `sent` (đã gửi) → `done` (mạch xác nhận) hoặc `timeout` (quá 10 giây không xác nhận).
 Thêm thẻ trùng, thêm khi đủ 10 thẻ, hoặc xóa thẻ không có thì nhận `400` ngay.
 
-**GET /api/cards** – `{"deviceId": "esp32-01", "max": 10, "cards": ["01020304"]}`
-
-**GET /api/access**
+**GET /api/cards** – `name` là `null` nếu chưa đặt tên. Đặt tên: `PUT /api/cards/01020304` với `{"name": "Thẻ của bố"}`.
 ```json
-{"logs": [{"id": 12, "ts": 1766400000000, "event": "RFID_GRANTED", "detail": "01020304", "door": true, "mode": "home"}]}
+{"deviceId": "esp32-01", "max": 10, "cards": [{"uid": "01020304", "name": "Thẻ của bố"}]}
 ```
+
+**GET /api/access** – `who` là tên người gửi lệnh hoặc tên thẻ **tại lúc đó**, `null` nếu không biết. Thành viên nhận `detail: null` ở các sự kiện thẻ, để không lộ mã thẻ.
+```json
+{"logs": [{"id": 12, "ts": 1766400000000, "event": "RFID_GRANTED", "detail": "01020304", "door": true, "mode": "home", "who": "Thẻ của bố"}]}
+```
+Mạch không biết ai gửi lệnh. Backend đối chiếu sự kiện với lệnh cùng loại gửi trong 10 giây trước đó.
 
 **GET /api/alerts** – `endedAt` là `null` khi cảnh báo còn đang diễn ra.
 ```json
@@ -163,7 +168,7 @@ Một nhà có đúng một **chủ nhà** (`owner`), còn lại là **thành vi
 
 | Việc | Chủ nhà | Thành viên |
 |---|---|---|
-| Xem số đo, lịch sử, cảnh báo; bật tắt đèn; mở cửa; đổi chế độ, kịch bản | Có | Có |
+| Xem số đo, lịch sử, cảnh báo, nhật ký cửa; bật tắt đèn; mở cửa; đổi chế độ, kịch bản | Có | Có |
 | Đổi ngưỡng, quản lý thẻ, mời và xóa thành viên | Có | Không |
 
 | API | Gửi | Ghi chú |

@@ -1,4 +1,5 @@
 // Data Contract: docs/DATA_CONTRACT.md
+import { sleep } from './polling'
 
 /** token: mã phiên đăng nhập. onExpired: được gọi khi phiên hết hạn hoặc bị chủ nhà thu hồi. */
 export function createClient(base, { token, onExpired } = {}) {
@@ -42,11 +43,23 @@ export function createClient(base, { token, onExpired } = {}) {
     removeMember: (id) => remove('/members/' + id),
 
     latest: (deviceId) => call('/latest' + query(deviceId)),
-    history: (deviceId) => call(`/history${query(deviceId)}&minutes=60&points=120`),
+    history: (deviceId, minutes, points) => call(`/history${query(deviceId)}&minutes=${minutes}&points=${points}`),
+    access: (deviceId, limit) => call(`/access${query(deviceId)}&limit=${limit}`),
+    cards: (deviceId) => call('/cards' + query(deviceId)),
+    renameCard: (deviceId, uid, name) => put(`/cards/${uid}${query(deviceId)}`, { name }),
     alerts: (deviceId) => call(`/alerts${query(deviceId)}&limit=50`),
     thresholds: () => call('/thresholds'),
     updateThresholds: (values) => put('/thresholds', values),
-    sendCommand: (deviceId, target, value) => post('/commands' + query(deviceId), { target, value }),
-    command: (cmdId) => call('/commands/' + encodeURIComponent(cmdId)),
+    /** Gửi lệnh rồi chờ mạch xác nhận; báo lỗi nếu mạch không trả lời. */
+    async execute(deviceId, target, value) {
+      const { cmdId } = await post('/commands' + query(deviceId), { target, value })
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        await sleep(1000)
+        const { status } = await call('/commands/' + cmdId)
+        if (status === 'done') return
+        if (status === 'timeout') break
+      }
+      throw new Error('Mạch không phản hồi, lệnh có thể chưa được thực hiện')
+    },
   }
 }

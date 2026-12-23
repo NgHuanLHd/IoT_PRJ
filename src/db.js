@@ -81,6 +81,8 @@ export async function openDb({ databaseUrl, path }) {
     `CREATE TABLE IF NOT EXISTS invites (
       id ${idColumn}, code_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
       user_id BIGINT REFERENCES users(id) ON DELETE CASCADE, expires_at BIGINT NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS card_names (
+      device_id TEXT NOT NULL, uid TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (device_id, uid))`,
   ]) await query(sql);
   // CREATE TABLE IF NOT EXISTS không sửa bảng cũ: dừng ngay với lời báo rõ, thay vì chạy mà không lưu được gì.
   try {
@@ -88,6 +90,11 @@ export async function openDb({ databaseUrl, path }) {
   } catch (cause) {
     await close();
     throw new Error('Database còn bảng kiểu cũ (v1). Hãy dùng database mới, hoặc xóa file SQLite cũ.', { cause });
+  }
+  // Cột thêm sau: bảng đang có dữ liệu thì bổ sung cột, các dòng cũ mang giá trị NULL.
+  for (const [table, column] of [['commands', 'sent_by'], ['access_logs', 'who']]) {
+    const exists = await query(`SELECT ${column} FROM ${table} LIMIT 1`).then(() => true, () => false);
+    if (!exists) await query(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
   }
   for (const [metric, { min, max }] of Object.entries(DEFAULT_THRESHOLDS)) {
     await query('INSERT INTO thresholds (metric, min, max) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', [metric, min, max]);
@@ -135,8 +142,13 @@ export async function openDb({ databaseUrl, path }) {
       [deviceId, JSON.stringify(state), ts]),
 
     addCommand: (c) => query(
-      'INSERT INTO commands (cmd_id, device_id, target, value, ts) VALUES (?, ?, ?, ?, ?)',
-      [c.cmdId, c.deviceId, c.target, JSON.stringify(c.value), c.ts]),
+      'INSERT INTO commands (cmd_id, device_id, target, value, ts, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
+      [c.cmdId, c.deviceId, c.target, JSON.stringify(c.value), c.ts, c.sentBy]),
+    /** Ai vừa gửi lệnh này? null nếu không có lệnh nào trong khoảng chờ. */
+    commandSender: async (deviceId, target, value, ts) => (await first(
+      `SELECT sent_by AS "sentBy" FROM commands
+        WHERE device_id = ? AND target = ? AND value = ? AND ts >= ? ORDER BY ts DESC LIMIT 1`,
+      [deviceId, target, JSON.stringify(value), ts - COMMAND_TIMEOUT_MS]))?.sentBy ?? null,
     async command(cmdId) {
       const r = await first('SELECT * FROM commands WHERE cmd_id = ?', [cmdId]);
       if (!r) return null;
@@ -148,11 +160,19 @@ export async function openDb({ databaseUrl, path }) {
       [ts, cmdId, deviceId]),
 
     addAccess: (deviceId, ts, a) => query(
-      'INSERT INTO access_logs (device_id, ts, event, detail, door, mode) VALUES (?, ?, ?, ?, ?, ?)',
-      [deviceId, ts, a.event, a.detail, a.door === null ? null : Number(a.door), a.mode]),
+      'INSERT INTO access_logs (device_id, ts, event, detail, door, mode, who) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [deviceId, ts, a.event, a.detail, a.door === null ? null : Number(a.door), a.mode, a.who]),
     access: async (deviceId, limit) => (await query(
-      'SELECT id, ts, event, detail, door, mode FROM access_logs WHERE device_id = ? ORDER BY id DESC LIMIT ?',
+      'SELECT id, ts, event, detail, door, mode, who FROM access_logs WHERE device_id = ? ORDER BY id DESC LIMIT ?',
       [deviceId, limit])).map((r) => ({ ...r, door: toBool(r.door) })),
+
+    cardNames: async (deviceId) => new Map((await query(
+      'SELECT uid, name FROM card_names WHERE device_id = ?', [deviceId])).map(({ uid, name }) => [uid, name])),
+    setCardName: (deviceId, uid, name) => query(
+      `INSERT INTO card_names (device_id, uid, name) VALUES (?, ?, ?)
+        ON CONFLICT (device_id, uid) DO UPDATE SET name = excluded.name`, [deviceId, uid, name]),
+    deleteCardName: (deviceId, uid) => query(
+      'DELETE FROM card_names WHERE device_id = ? AND uid = ?', [deviceId, uid]),
 
     openAlert: (deviceId, metric) => first(
       'SELECT * FROM alerts WHERE device_id = ? AND metric = ? AND ended_at IS NULL', [deviceId, metric]),

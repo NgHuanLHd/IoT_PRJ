@@ -13,6 +13,17 @@ export function connectMqtt({ url, username, password }, db) {
   const publish = (deviceId, kind, data) =>
     client.publishAsync(topic(deviceId, kind), JSON.stringify(data), { qos: 1 });
 
+  // Mạch không biết ai gửi lệnh, nên đối chiếu với lệnh backend vừa gửi. Ghi luôn tên vào nhật ký:
+  // sau này xóa thành viên hay đổi tên thẻ thì nhật ký cũ vẫn đúng.
+  async function whoDid(deviceId, { event, detail }, ts) {
+    if (event === 'RFID_GRANTED') return (await db.cardNames(deviceId)).get(detail) ?? null;
+    const command = {
+      REMOTE_OPEN: ['door', true], REMOTE_CLOSE: ['door', false], SCENE_OPEN: ['scene', detail],
+      RFID_CARD_ADDED: ['rfidAdd', detail], RFID_CARD_REMOVED: ['rfidRemove', detail],
+    }[event];
+    return command ? db.commandSender(deviceId, ...command, ts) : null;
+  }
+
   const handlers = {
     async telemetry(deviceId, data, ts) {
       const telemetry = parseTelemetry(data);
@@ -32,7 +43,8 @@ export function connectMqtt({ url, username, password }, db) {
     async access(deviceId, data, ts) {
       const event = parseAccess(data);
       if (!event) return false;
-      await db.addAccess(deviceId, ts, event);
+      await db.addAccess(deviceId, ts, { ...event, who: await whoDid(deviceId, event, ts) });
+      if (event.event === 'RFID_CARD_REMOVED') await db.deleteCardName(deviceId, event.detail);
     },
     async status(deviceId, data) {
       if (typeof data?.online !== 'boolean') return false;

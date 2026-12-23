@@ -154,8 +154,11 @@ Mã nguồn Frontend được đặt trong thư mục `frontend/`, tách riêng 
 
 - Giám sát nhiệt độ, độ ẩm và ánh sáng.
 - Theo dõi trạng thái kết nối và trạng thái thiết bị.
-- Điều khiển đèn 3 phòng, đèn ngoài trời (bật tay hoặc tự động) và cửa.
-- Hiển thị biểu đồ lịch sử dữ liệu cảm biến.
+- Điều khiển đèn 3 phòng, đèn ngoài trời (bật tay hoặc tự động) và cửa (hỏi lại trước khi mở).
+- Kịch bản **Rời nhà**, **Về nhà**, **Đi ngủ**.
+- Nhật ký cửa: ai mở, lúc nào, bằng cách nào.
+- Thẻ RFID: thêm bằng cách quẹt thẻ mới vào đầu đọc, đặt tên, xóa (chủ nhà).
+- Hiển thị biểu đồ lịch sử 1 giờ, 24 giờ, 7 ngày.
 - Theo dõi cảnh báo và cấu hình ngưỡng cảnh báo.
 - Đăng nhập bằng tên và mật khẩu; chủ nhà mời, xóa thành viên trong gia đình tại màn hình Tài khoản.
 - Đồng bộ dữ liệu và trạng thái thiết bị giữa Web và ứng dụng Android thông qua Backend chung.
@@ -253,13 +256,15 @@ Có thể chuyển file APK sang điện thoại và cài đặt thủ công. An
 
 ### 4.6. REST API sử dụng trong Frontend
 
-Thiết bị mặc định: `esp32-01`, đổi được trong phần cài đặt kỹ thuật. Trạng thái hiện tại cập nhật mỗi 5 giây; cảnh báo và lịch sử mỗi 30 giây, để không bị Render chặn vì gọi quá dày. Màn hình Web và Android dùng chung các hàm gọi API trong `frontend/src/lib/api.js`.
+Thiết bị mặc định: `esp32-01`, đổi được trong phần cài đặt kỹ thuật. Trạng thái hiện tại cập nhật mỗi 5 giây; cảnh báo và lịch sử 1 giờ mỗi 30 giây, lịch sử dài hơn mỗi 5 phút, nhật ký cửa mỗi 10 giây khi đang mở, để không bị Render chặn vì gọi quá dày. Màn hình Web và Android dùng chung các hàm gọi API trong `frontend/src/lib/api.js`.
 
 | Phương thức | Endpoint | Chức năng | Ai dùng được |
 | --- | --- | --- | --- |
 | POST | `/api/auth/login`, `/api/auth/accept` | Đăng nhập, nhận lời mời | Mọi người |
 | GET | `/api/latest?deviceId=esp32-01` | Dữ liệu và trạng thái mới nhất | Đã đăng nhập |
 | GET | `/api/history?deviceId=esp32-01&minutes=60&points=120` | Lịch sử dữ liệu cảm biến | Đã đăng nhập |
+| GET | `/api/access?deviceId=esp32-01&limit=50` | Nhật ký cửa | Đã đăng nhập |
+| GET, PUT | `/api/cards`, `/api/cards/{uid}` | Danh sách thẻ, đặt tên thẻ | Chủ nhà |
 | GET | `/api/alerts?deviceId=esp32-01&limit=50` | Danh sách cảnh báo | Đã đăng nhập |
 | GET | `/api/thresholds` | Đọc ngưỡng cảnh báo | Đã đăng nhập |
 | PUT | `/api/thresholds` | Cập nhật ngưỡng cảnh báo | Chủ nhà |
@@ -276,7 +281,7 @@ Ví dụ dữ liệu gửi khi bật đèn:
 }
 ```
 
-Các thiết bị điều khiển: `room1`, `room2`, `room3`, `outdoor`, `outdoorAuto`, `door` (tự đóng sau 5 giây).
+Các thiết bị điều khiển: `room1`, `room2`, `room3`, `outdoor`, `outdoorAuto`, `door` (tự đóng sau 5 giây); kịch bản dùng `scene`, thẻ dùng `rfidAdd`, `rfidRemove`.
 
 Frontend gửi mã phiên trong header `Authorization`. Xem [DATA_CONTRACT.md](docs/DATA_CONTRACT.md) để biết chuẩn dữ liệu chung và [Frontend README](frontend/README.md) để biết hướng dẫn chi tiết.
 
@@ -409,7 +414,8 @@ Các file và thư mục chính:
 | `frontend/src/App.jsx` | Chọn hiện màn hình đăng nhập hay bảng điều khiển |
 | `frontend/src/AuthScreen.jsx` | Đăng nhập, tạo chủ nhà, nhận lời mời |
 | `frontend/src/Dashboard.jsx` | Giám sát và điều khiển |
-| `frontend/src/Account.jsx` | Tài khoản và thành viên |
+| `frontend/src/Account.jsx`, `Cards.jsx` | Tài khoản, thành viên, thẻ RFID |
+| `frontend/src/AccessLog.jsx` | Nhật ký cửa |
 | `frontend/src/App.css` | Thiết kế giao diện |
 | `frontend/src/lib/api.js` | Giao tiếp với Backend REST API |
 | `frontend/public/` | Tài nguyên tĩnh và PWA |

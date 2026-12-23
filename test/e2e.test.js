@@ -123,7 +123,7 @@ test('mở cửa thì tự đóng và có nhật ký', async () => {
 
 test('thẻ RFID: thêm, xóa, báo lỗi sớm và không lộ mã thẻ', async () => {
   const post = (target, value) => api('/api/commands', { method: 'POST', body: { target, value } });
-  const cards = async () => (await api('/api/cards')).body.cards;
+  const cards = async () => (await api('/api/cards')).body.cards.map((c) => c.uid);
   assert.deepEqual(await cards(), ['01020304', '11223344']);
   assert.equal((await command('rfidAdd', ' a1b2c3d4 ')).value, 'A1B2C3D4');
   assert.ok((await cards()).includes('A1B2C3D4'));
@@ -137,6 +137,47 @@ test('thẻ RFID: thêm, xóa, báo lỗi sớm và không lộ mã thẻ', asyn
   assert.equal((await api('/api/cards', { key: null })).status, 401);
   assert.equal((await api('/api/access', { key: null })).status, 401);
   assert.ok(!JSON.stringify((await api('/api/latest', { key: null })).body).includes('01020304'));
+});
+
+test('nhật ký ghi tên người và tên thẻ; thành viên không thấy mã thẻ', async () => {
+  const dev = quietMock('esp32-06', 1e6);
+  const on = (path) => `${path}?deviceId=esp32-06`;
+  await until(() => stateOf('esp32-06'), 'trạng thái đầu tiên');
+  const send = (path, body, auth) => fetch(`http://127.0.0.1:${server.port}/api${path}`, {
+    method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : { 'X-API-Key': KEY }) },
+  }).then((r) => r.json());
+  const { code } = await send('/members/invites', { name: 'Lan' });
+  const { token } = await send('/auth/accept', { code, username: 'lan-nhat-ky', password: 'mat-khau-dai' });
+  const logs = async () => (await api(on('/api/access'))).body.logs;
+  const event = (name) => until(async () => (await logs()).find((l) => l.event === name), name);
+
+  await send(on('/commands'), { target: 'door', value: true }, token);
+  assert.equal((await event('REMOTE_OPEN')).who, 'Lan');
+  await command('scene', 'welcome_home', 'esp32-06');
+  assert.equal((await event('SCENE_OPEN')).who, 'API key');
+  dev.send('access', { event: 'LOCAL_OPEN', detail: 'BUTTON', door: true, mode: 'home' });
+  assert.equal((await event('LOCAL_OPEN')).who, null);
+
+  const rename = (uid, name) => api(on(`/api/cards/${uid}`), { method: 'PUT', body: { name } });
+  const nameOf = async (uid) => (await api(on('/api/cards'))).body.cards.find((c) => c.uid === uid)?.name;
+  assert.equal((await rename('01020304', ' Thẻ của  bố ')).body.name, 'Thẻ của bố');
+  assert.equal((await rename('FFFFFFFF', 'x')).status, 404);
+  assert.equal((await rename('01020304', '')).status, 400);
+  assert.equal(await nameOf('01020304'), 'Thẻ của bố');
+  assert.equal(await nameOf('11223344'), null);
+  dev.send('access', { event: 'RFID_GRANTED', detail: '01020304', door: true, mode: 'home' });
+  assert.equal((await event('RFID_GRANTED')).who, 'Thẻ của bố');
+
+  await command('rfidRemove', '01020304', 'esp32-06');
+  assert.equal((await event('RFID_CARD_REMOVED')).who, 'API key');
+  await command('rfidAdd', '01020304', 'esp32-06');
+  assert.equal(await nameOf('01020304'), null); // thêm lại thì không còn tên cũ
+  assert.equal((await event('RFID_GRANTED')).who, 'Thẻ của bố'); // nhật ký cũ giữ nguyên
+
+  const seen = await fetch(`http://127.0.0.1:${server.port}${on('/api/access')}`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.ok(!(await seen.text()).includes('01020304'));
+  await dev.close();
 });
 
 test('từ chối lệnh sai mẫu hoặc sai khóa', async () => {
@@ -215,6 +256,27 @@ test('mạch mất điện đột ngột thì chuyển offline nhờ Last Will',
   await until(online, 'online');
   dev.kill();
   await until(async () => !(await online()), 'offline');
+});
+
+test('database v2 chưa có cột tên người thì được bổ sung, dữ liệu còn nguyên', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'smarthome-'));
+  const dbPath = join(dir, 'v2.db');
+  const old = new DatabaseSync(dbPath);
+  old.exec(`CREATE TABLE commands (cmd_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, target TEXT NOT NULL,
+      value TEXT NOT NULL, ts BIGINT NOT NULL, done_at BIGINT);
+    CREATE TABLE access_logs (id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, ts BIGINT NOT NULL,
+      event TEXT NOT NULL, detail TEXT, door INTEGER, mode TEXT);
+    INSERT INTO access_logs (device_id, ts, event, door) VALUES ('esp32-01', 1, 'LOCAL_OPEN', 1);`);
+  old.close();
+  for (let run = 0; run < 2; run++) { // lần hai: cột đã có sẵn
+    const s = await startServer({ port: 0, dbPath, mqtt: { url: broker.url }, apiKey: KEY, defaultDeviceId: 'esp32-01' });
+    const res = await fetch(`http://127.0.0.1:${s.port}/api/access`, { headers: { 'X-API-Key': KEY } });
+    assert.deepEqual((await res.json()).logs,
+      [{ id: 1, ts: 1, event: 'LOCAL_OPEN', detail: null, door: true, mode: null, who: null }]);
+    await s.close();
+  }
+  rmSync(dir, { recursive: true });
 });
 
 test('database kiểu cũ (v1) thì báo lỗi rõ và không đụng vào dữ liệu', async () => {

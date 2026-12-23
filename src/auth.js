@@ -71,7 +71,7 @@ function readUsername(value) {
   }
   return username;
 }
-function readName(value, label = 'Tên hiển thị') {
+export function readName(value, label = 'Tên hiển thị') {
   const name = text(value).normalize('NFC').replace(/\s+/g, ' ');
   if (!/[\p{L}\p{N}]/u.test(name) || /\p{Cc}/u.test(name) || name.length > 40) throw new HttpError(400, `${label} phải có từ 1 đến 40 ký tự, gồm chữ hoặc số`);
   return name;

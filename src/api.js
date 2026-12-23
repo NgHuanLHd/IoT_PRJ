@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
-import { assertOwner, createAuth } from './auth.js';
+import { assertOwner, createAuth, readName } from './auth.js';
 import { MAX_CARDS, NUMERIC_SENSORS, parseCommand } from './contract.js';
 import { HttpError } from './errors.js';
 
@@ -72,8 +72,9 @@ export function createApi({ db, mqtt, apiKey, trustProxy, defaultDeviceId }) {
     if (target === 'rfidAdd' || target === 'rfidRemove') assertOwner(req.user);
     const deviceId = deviceOf(req);
     await checkCard(deviceId, target, value);
-    const command = { cmdId: randomBytes(4).toString('hex'), deviceId, target, value, ts: Date.now() };
+    const command = { cmdId: randomBytes(4).toString('hex'), deviceId, target, value, ts: Date.now(), sentBy: req.user.name };
     if (!mqtt.connected) throw new HttpError(503, 'Backend chưa kết nối được MQTT broker');
+    if (target === 'rfidAdd') await db.deleteCardName(deviceId, value); // thẻ thêm lại không mang tên của chủ cũ
     await db.addCommand(command); // lưu trước khi gửi, vì mạch có thể trả lời rất nhanh
     await mqtt.sendCommand(command);
     res.status(202).json(await db.command(command.cmdId));
@@ -88,12 +89,26 @@ export function createApi({ db, mqtt, apiKey, trustProxy, defaultDeviceId }) {
   app.get('/api/cards', requireOwner, async (req, res) => {
     const deviceId = deviceOf(req);
     const { state } = await db.device(deviceId);
-    res.json({ deviceId, max: MAX_CARDS, cards: state?.rfidCards ?? [] });
+    const names = await db.cardNames(deviceId);
+    const cards = (state?.rfidCards ?? []).map((uid) => ({ uid, name: names.get(uid) ?? null }));
+    res.json({ deviceId, max: MAX_CARDS, cards });
   });
 
-  app.get('/api/access', requireOwner, async (req, res) => {
+  app.put('/api/cards/:uid', requireOwner, async (req, res) => {
+    const deviceId = deviceOf(req);
+    const { uid } = req.params;
+    const name = readName(req.body?.name, 'Tên thẻ');
+    if (!(await db.device(deviceId)).state?.rfidCards.includes(uid)) throw new HttpError(404, 'Không có thẻ này');
+    await db.setCardName(deviceId, uid, name);
+    res.json({ uid, name });
+  });
+
+  app.get('/api/access', async (req, res) => {
     const limit = intParam(req.query, 'limit', 50, 500);
-    res.json({ logs: await db.access(deviceOf(req), limit) });
+    const logs = await db.access(deviceOf(req), limit);
+    // Biết mã thẻ là chép được thẻ, nên chỉ chủ nhà mới thấy.
+    const hide = req.user.role !== 'owner';
+    res.json({ logs: logs.map((l) => (hide && l.event.startsWith('RFID') ? { ...l, detail: null } : l)) });
   });
 
   app.get('/api/alerts', async (req, res) => {

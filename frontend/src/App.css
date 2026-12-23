@@ -69,3 +69,4 @@ summary{cursor:pointer;font-size:13px;font-weight:700;color:#5d6b80;padding:4px 
 .fold{margin-top:16px}.demo-exit{margin-top:24px}.threshold-row>span{font-size:13px;color:#4d5c72}
 .confirm{border:0;border-radius:18px;padding:22px;width:min(380px,calc(100vw - 40px));color:#182640}.confirm::backdrop{background:#0f1b3080}.confirm h2{margin:0 0 8px;font-size:18px}.confirm p{margin:0;font-size:14px;line-height:1.6;color:#4d5c72}.confirm-buttons{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.confirm-buttons button{border:0;border-radius:10px;padding:12px 18px;font-weight:700;font-size:14px}
 @media(min-width:900px){.form.inline{flex-direction:row;align-items:flex-end;flex-wrap:wrap}.form.inline .field{flex:1}.form.inline .form-error{order:3;width:100%}.demo-exit{width:auto}}
+.copy-note{margin:0;font-size:13px;line-height:1.5;color:#3d4db0;font-weight:600}

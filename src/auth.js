@@ -9,6 +9,7 @@ const SESSION_MS = 30 * DAY_MS;
 const INVITE_MS = DAY_MS;
 const LIMIT_MS = 15 * 60_000;
 const MAX_HASH_QUEUE = 20;
+const MAX_LOGINS_PER_IP = 3; // số lần đăng nhập xử lý cùng lúc, để một máy không chiếm hết hàng đợi băm
 const SCRYPT = { N: 2 ** 14, r: 8, p: 5 }; // mức OWASP khuyên dùng, chỉ tốn 16 MB RAM
 
 const sha256 = (text) => createHash('sha256').update(text).digest();
@@ -72,7 +73,7 @@ function readUsername(value) {
 }
 function readName(value, label = 'Tên hiển thị') {
   const name = text(value).normalize('NFC').replace(/\s+/g, ' ');
-  if (!name || name.length > 40) throw new HttpError(400, `${label} phải có từ 1 đến 40 ký tự`);
+  if (!/[\p{L}\p{N}]/u.test(name) || /\p{Cc}/u.test(name) || name.length > 40) throw new HttpError(400, `${label} phải có từ 1 đến 40 ký tự, gồm chữ hoặc số`);
   return name;
 }
 function readPassword(value) {
@@ -95,12 +96,22 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
   if (!apiKey) throw new Error('Thiếu API_KEY');
   const limiter = createLimiter();
   const keyHash = sha256(apiKey);
-  const validKey = (req) => timingSafeEqual(sha256(req.get('X-API-Key') ?? ''), keyHash);
   const clientIp = (req) => (trustProxy && req.get('CF-Connecting-IP')) || req.socket.remoteAddress;
+  /** Chỉ tính lượt khi sai thật; lỗi khác (máy chủ bận, mất database) thì trả lượt lại. */
+  async function limited(rules, check, wrong) {
+    limiter.take(rules);
+    let ok = true;
+    try { ok = await check(); } finally { if (ok) limiter.giveBack(rules); }
+    if (!ok) throw wrong;
+  }
+  const checkKey = (req, message) => limited(
+    [[`key ${clientIp(req)}`, 10]],
+    () => timingSafeEqual(sha256(req.get('X-API-Key') ?? ''), keyHash),
+    new HttpError(401, message));
 
   async function identify(req) {
     if (req.get('X-API-Key') !== undefined) {
-      if (!validKey(req)) throw new HttpError(401, 'Sai X-API-Key');
+      await checkKey(req, 'Sai X-API-Key');
       return { id: null, name: 'API key', role: 'owner' };
     }
     const token = /^Bearer (\S+)$/.exec(req.get('Authorization') ?? '')?.[1];
@@ -115,23 +126,23 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
   }
   const requireLogin = async (req, res, next) => { req.user = await identify(req); next(); };
   const requireOwner = (req, res, next) => { assertOwner(req.user); next(); };
-  const requireKey = (req, res, next) => {
-    if (!validKey(req)) throw new HttpError(401, 'Thiếu hoặc sai mã cài đặt (API key)');
+  const requireKey = async (req, res, next) => {
+    await checkKey(req, 'Thiếu hoặc sai mã cài đặt (API key)');
     next();
   };
 
-  async function startSession(res, { id, username, name, role }, status = 200) {
+  async function startSession(res, { id, username, name, role }, passwordHash, status = 200) {
     const token = newSecret();
     const now = Date.now();
-    await db.addSession(digest(token), id, now, now + SESSION_MS);
+    await db.addSession(digest(token), id, passwordHash, now, now + SESSION_MS);
     res.status(status).json({ token, user: { id, username, name, role } });
   }
 
   async function createInvite(res, { name, userId = null }) {
     const code = newSecret();
     const expiresAt = Date.now() + INVITE_MS;
-    await db.addInvite({ codeHash: digest(code), name, userId, expiresAt });
-    res.status(201).json({ code, name, expiresAt });
+    const id = await db.addInvite({ codeHash: digest(code), name, userId, expiresAt });
+    res.status(201).json({ id, code, name, expiresAt });
   }
   const findInvite = async (code) => {
     const invite = typeof code === 'string' && await db.invite(digest(code), Date.now());
@@ -148,9 +159,10 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
     const user = { username: readUsername(username), name: readName(name), role: 'owner' };
     readPassword(password);
     if (await db.owner()) throw new HttpError(409, 'Nhà này đã có chủ nhà');
-    const id = await db.addUser({ ...user, passwordHash: await hashPassword(password) });
+    const passwordHash = await hashPassword(password);
+    const id = await db.addUser({ ...user, passwordHash });
     if (!id) throw new HttpError(409, 'Nhà này đã có chủ nhà, hoặc tên đăng nhập đã được dùng');
-    await startSession(res, { ...user, id }, 201);
+    await startSession(res, { ...user, id }, passwordHash, 201);
   });
 
   // Chủ nhà quên mật khẩu: người giữ API key đặt lại được.
@@ -158,23 +170,34 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
     const password = readPassword(req.body?.password);
     const owner = await db.owner();
     if (!owner) throw new HttpError(404, 'Chưa có tài khoản chủ nhà');
-    await db.setPassword(owner.id, await hashPassword(password));
-    await startSession(res, owner);
+    const passwordHash = await hashPassword(password);
+    await db.setPassword(owner.id, passwordHash);
+    await startSession(res, owner, passwordHash);
   });
 
+  const loggingIn = new Map(); // IP -> số lần đang xử lý
   open.post('/login', async (req, res) => {
     const username = text(req.body?.username).toLowerCase().slice(0, 64);
     const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 128) : '';
     if (!username || !password) throw new HttpError(400, 'Hãy nhập tên đăng nhập và mật khẩu');
     const ip = clientIp(req);
-    const rules = [[`ip ${ip}`, 20], [`user ${username} ${ip}`, 5], [`user ${username}`, 50]];
-    limiter.take(rules);
-    const user = await db.userByName(username);
-    if (!await checkPassword(password, user?.passwordHash)) {
-      throw new HttpError(401, 'Sai tên đăng nhập hoặc mật khẩu');
+    const waiting = loggingIn.get(ip) ?? 0;
+    if (waiting >= MAX_LOGINS_PER_IP) throw new HttpError(503, 'Máy chủ đang bận, thử lại sau ít giây');
+    loggingIn.set(ip, waiting + 1);
+    let user;
+    try {
+      await limited(
+        [[`ip ${ip}`, 20], [`user ${username} ${ip}`, 5], [`user ${username}`, 50]],
+        async () => {
+          user = await db.userByName(username);
+          return checkPassword(password, user?.passwordHash);
+        },
+        new HttpError(401, 'Sai tên đăng nhập hoặc mật khẩu'));
+    } finally {
+      if (loggingIn.get(ip) > 1) loggingIn.set(ip, loggingIn.get(ip) - 1);
+      else loggingIn.delete(ip);
     }
-    limiter.giveBack(rules);
-    await startSession(res, user);
+    await startSession(res, user, user.passwordHash);
   });
 
   open.post('/invite', async (req, res) => {
@@ -188,7 +211,7 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
     if (invite.userId) {
       if (!await db.useInvite(invite.id)) throw badInvite();
       await db.setPassword(invite.userId, passwordHash);
-      return startSession(res, { id: invite.userId, username: invite.username, name: invite.name, role: 'member' });
+      return startSession(res, { id: invite.userId, username: invite.username, name: invite.name, role: 'member' }, passwordHash);
     }
     const user = { username: readUsername(req.body?.username), name: invite.name, role: 'member' };
     // Tạo tài khoản trước: trùng tên thì link mời vẫn còn để thử tên khác.
@@ -198,7 +221,7 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
       await db.deleteMember(id);
       throw badInvite();
     }
-    return startSession(res, { ...user, id }, 201);
+    return startSession(res, { ...user, id }, passwordHash, 201);
   });
 
   // ---- Đã đăng nhập ----
@@ -211,14 +234,13 @@ export function createAuth({ db, apiKey, trustProxy = false }) {
     const { id, username, tokenHash } = req.user;
     if (!id) throw new HttpError(400, 'API key không có mật khẩu');
     const next = readPassword(req.body?.password);
-    const rules = [[`change ${id}`, 5]];
-    limiter.take(rules);
-    const { passwordHash } = await db.userByName(username);
-    if (!await checkPassword(String(req.body?.current ?? '').slice(0, 128), passwordHash)) {
-      throw new HttpError(400, 'Mật khẩu hiện tại không đúng');
+    const { passwordHash } = await db.userByName(username) ?? {};
+    await limited([[`change ${id}`, 5]],
+      () => checkPassword(String(req.body?.current ?? '').slice(0, 128), passwordHash),
+      new HttpError(400, 'Mật khẩu hiện tại không đúng'));
+    if (!await db.changePassword(id, passwordHash, await hashPassword(next), tokenHash)) {
+      throw new HttpError(409, 'Mật khẩu vừa được đổi ở nơi khác, hãy đăng nhập lại');
     }
-    limiter.giveBack(rules);
-    await db.setPassword(id, await hashPassword(next), tokenHash);
     res.json({ ok: true });
   });
 

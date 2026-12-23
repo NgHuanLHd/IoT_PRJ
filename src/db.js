@@ -71,8 +71,11 @@ export async function openDb({ databaseUrl, path }) {
       id ${idColumn}, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL,
       password_hash TEXT NOT NULL, created_at BIGINT NOT NULL)`,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_one_owner ON users(role) WHERE role = 'owner'", // chỉ một chủ nhà
+    // password_hash: phiên chỉ có giá trị khi còn khớp mật khẩu của tài khoản, nên đổi mật khẩu là mọi phiên cũ
+    // mất hiệu lực cùng lúc, kể cả phiên đang được tạo dở bằng mật khẩu cũ.
     `CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      password_hash TEXT NOT NULL,
       created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL)`,
     // user_id có giá trị: link đặt lại mật khẩu cho thành viên đó, thay vì mời người mới.
     `CREATE TABLE IF NOT EXISTS invites (
@@ -182,21 +185,29 @@ export async function openDb({ databaseUrl, path }) {
     // Phiên và link đặt lại mật khẩu của người này bị xóa theo (ON DELETE CASCADE).
     deleteMember: async (id) => Boolean(await first(
       "DELETE FROM users WHERE id = ? AND role = 'member' RETURNING id", [id])),
-    /** Đổi mật khẩu thì các phiên khác và link đặt lại đang chờ đều mất hiệu lực. */
-    async setPassword(id, passwordHash, keepSession = '') {
+    async setPassword(id, passwordHash) {
       await query('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, id]);
-      await query('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [id, keepSession]);
       await query('DELETE FROM invites WHERE user_id = ?', [id]);
     },
+    /** Tự đổi mật khẩu, giữ lại phiên đang dùng. false nếu mật khẩu cũ vừa bị thay ở nơi khác. */
+    async changePassword(id, oldHash, newHash, tokenHash) {
+      if (!await first('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ? RETURNING id',
+        [newHash, id, oldHash])) return false;
+      await query('UPDATE sessions SET password_hash = ? WHERE token_hash = ?', [newHash, tokenHash]);
+      await query('DELETE FROM invites WHERE user_id = ?', [id]);
+      return true;
+    },
 
-    async addSession(tokenHash, userId, now, expiresAt) {
+    async addSession(tokenHash, userId, passwordHash, now, expiresAt) {
       await query('DELETE FROM sessions WHERE expires_at <= ?', [now]);
-      await query('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-        [tokenHash, userId, now, expiresAt]);
+      await query(
+        'INSERT INTO sessions (token_hash, user_id, password_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+        [tokenHash, userId, passwordHash, now, expiresAt]);
     },
     session: (tokenHash, now) => first(
       `SELECT u.id, u.username, u.name, u.role, s.expires_at AS "expiresAt"
-        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
+        FROM sessions s JOIN users u ON u.id = s.user_id AND u.password_hash = s.password_hash
+        WHERE s.token_hash = ? AND s.expires_at > ?`,
       [tokenHash, now]),
     extendSession: (tokenHash, expiresAt) => query(
       'UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [expiresAt, tokenHash]),
@@ -204,8 +215,9 @@ export async function openDb({ databaseUrl, path }) {
 
     async addInvite({ codeHash, name, userId, expiresAt }) {
       await query('DELETE FROM invites WHERE expires_at <= ? OR user_id = ?', [Date.now(), userId]);
-      await query('INSERT INTO invites (code_hash, name, user_id, expires_at) VALUES (?, ?, ?, ?)',
-        [codeHash, name, userId, expiresAt]);
+      return (await first(
+        'INSERT INTO invites (code_hash, name, user_id, expires_at) VALUES (?, ?, ?, ?) RETURNING id',
+        [codeHash, name, userId, expiresAt])).id;
     },
     invite: (codeHash, now) => first(
       `SELECT i.id, i.name, i.expires_at AS "expiresAt", i.user_id AS "userId", u.username

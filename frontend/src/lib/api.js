@@ -3,6 +3,8 @@
 /** token: mã phiên đăng nhập. onExpired: được gọi khi phiên hết hạn hoặc bị chủ nhà thu hồi. */
 export function createClient(base, { token, onExpired } = {}) {
   async function call(path, { method = 'GET', body, key } = {}) {
+    // Header chỉ nhận ký tự ASCII; bộ gõ tiếng Việt dễ làm key có dấu.
+    if (key && !/^[\x21-\x7e]+$/.test(key)) throw new Error('Mã cài đặt không có dấu hay khoảng trắng, hãy kiểm tra lại')
     const response = await fetch(base + '/api' + path, {
       method,
       headers: {

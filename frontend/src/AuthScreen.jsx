@@ -32,7 +32,7 @@ export default function AuthScreen({ client, connection, message, invite, curren
 
   const serverNote = server.state === 'loading'
     ? <p className="auth-note" role="status">Đang kết nối máy chủ… Nếu máy chủ vừa ngủ dậy thì có thể mất tới một phút.</p>
-    : server.state === 'error' && <div className="form-error" role="alert">{server.text} {!server.error.status && <button type="button" className="text-button" onClick={retry}>Thử lại</button>}</div>
+    : server.state === 'error' && <div className="form-error" role="alert">{server.text} {server.error.status !== 404 && <button type="button" className="text-button" onClick={retry}>Thử lại</button>}</div>
 
   function body() {
     if (invite) {
@@ -103,6 +103,7 @@ export default function AuthScreen({ client, connection, message, invite, curren
         <button type="button" className="text-button" onClick={() => setView('forgot')}>Quên mật khẩu?</button>
         <button type="button" className="text-button" onClick={() => setView('invite')}>Tôi có link mời</button>
       </div>
+      {server.hasOwner === false && <button type="button" className="text-button" onClick={() => setView('setup')}>Tạo tài khoản chủ nhà</button>}
       <details className="auth-advanced"><summary>Dành cho người lắp đặt</summary><ConnectionForm connection={connection} onConnect={onConnect} /></details>
     </>
   }

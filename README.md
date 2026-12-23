@@ -118,7 +118,14 @@ Kiểm tra trạng thái: <https://iot-prj-smarthome.onrender.com/api/health>.
 
 Các API khác cần đăng nhập, nên xem dữ liệu trên web.
 
-**Lần đầu có chức năng đăng nhập (hoặc sau khi tạo database mới):** deploy Backend trước, deploy Web ngay sau đó. Mở web, app sẽ hiện màn hình **Tạo tài khoản chủ nhà**; nhập `API_KEY` một lần ở đó. Bản Web và app Android cũ không dùng được với Backend mới.
+**Lần đầu có chức năng đăng nhập, làm đúng thứ tự:**
+
+1. Đổi `API_KEY` trên Render sang một chuỗi ngẫu nhiên mới. Khóa cũ từng gửi cho nhiều người, mà từ bản này ai có khóa là đặt lại được mật khẩu chủ nhà. Tạo khóa: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+2. Deploy Backend, rồi deploy Web ngay sau đó.
+3. Mở web và tạo tài khoản chủ nhà ngay (nhập `API_KEY` một lần ở màn hình này).
+4. Build và cài lại app Android. Bản Web và app cũ không dùng được với Backend mới.
+
+Sau khi tạo database mới thì chỉ cần làm lại bước 3.
 
 Lưu ý:
 

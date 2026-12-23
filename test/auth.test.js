@@ -1,6 +1,7 @@
 // Kiểm thử đăng nhập và thành viên. Không cần mạch; broker chỉ để server khởi động được.
+// TEST_DATABASE_URL phải trỏ tới một DB trống dùng rồi bỏ, tuyệt đối không dùng DB thật.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { after, before, mock, test } from 'node:test';
 import { startBroker } from '../scripts/broker.js';
 import { startServer } from '../src/server.js';
 
@@ -159,11 +160,62 @@ test('đổi mật khẩu, đăng xuất và lấy lại quyền chủ nhà', as
 
 test('dò mật khẩu bị chặn, người khác vẫn đăng nhập được', async () => {
   await addMember('tu');
-  const statuses = await Promise.all(Array.from({ length: 8 }, () => login('tu', 'sai-mat-khau', '1.1.1.1')));
-  assert.equal(statuses.filter((r) => r.status === 401).length, 5);
-  assert.equal(statuses.filter((r) => r.status === 429).length, 3);
+  const parallel = await Promise.all(Array.from({ length: 8 }, () => login('tu', 'sai-mat-khau', '1.1.1.1')));
+  assert.equal(parallel.filter((r) => r.status === 401).length, 3); // mỗi địa chỉ chỉ được 3 lần cùng lúc
+  assert.equal(parallel.filter((r) => r.status === 503).length, 5);
+  for (const status of [401, 401, 429]) assert.equal((await login('tu', 'sai-mat-khau', '1.1.1.1')).status, status);
   assert.equal((await login('tu', PASSWORD, '1.1.1.1')).status, 429);
   assert.equal((await login('tu', PASSWORD, '2.2.2.2')).status, 200);
   for (let i = 0; i < 7; i++) assert.equal((await login('tu', PASSWORD, '3.3.3.3')).status, 200); // đúng thì không bị tính lượt
   assert.equal((await login({ a: 1 }, PASSWORD)).status, 400);
+});
+
+test('máy chủ bận thì không tính là gõ sai', async () => {
+  await addMember('binh');
+  for (let round = 0; round < 2; round++) {
+    const flood = Array.from({ length: 24 }, (_, i) => login(`bia${i}`, 'x', `9.9.${round}.${i}`));
+    const mine = await Promise.all([1, 2, 3].map(() => login('binh', PASSWORD, '4.4.4.4')));
+    assert.ok(mine.every((r) => [200, 503].includes(r.status)), JSON.stringify(mine));
+    await Promise.all(flood);
+  }
+  assert.equal((await login('binh', PASSWORD, '4.4.4.4')).status, 200);
+});
+
+test('mật khẩu cũ không tạo được phiên trong lúc đang đặt lại mật khẩu', async () => {
+  const ha = await addMember('ha');
+  const { code } = (await post(`/members/${ha.id}/reset`, undefined, { auth: owner })).body;
+  const [, ...logins] = await Promise.all([
+    post('/auth/accept', { code, password: 'mat-khau-moi' }),
+    ...['5.5.5.1', '5.5.5.2', '5.5.5.3'].map((ip) => login('ha', PASSWORD, ip)),
+  ]);
+  for (const { body } of logins) {
+    if (body.token) assert.equal((await api('/latest', { auth: body.token })).status, 401);
+  }
+});
+
+test('link mời hết hạn sau 24 giờ; phiên hết hạn sau 30 ngày nếu không dùng', async (t) => {
+  const HOUR = 3_600_000;
+  const start = Date.now();
+  mock.timers.enable({ apis: ['Date'], now: start });
+  t.after(() => mock.timers.reset());
+  const code = await invite('Muộn');
+  const { token } = await addMember('dung');
+  const at = async (hours, request) => { mock.timers.setTime(start + hours * HOUR); return (await request()).status; };
+  const see = () => api('/latest', { auth: token });
+  assert.equal(await at(23, () => post('/auth/invite', { code })), 200);
+  assert.equal(await at(25, () => post('/auth/invite', { code })), 404);
+  assert.equal(await at(25, () => post('/auth/accept', { code, username: 'muon', password: PASSWORD })), 404);
+  assert.equal(await at(29 * 24, see), 200); // còn dùng nên được gia hạn thêm 30 ngày
+  assert.equal(await at(58 * 24, see), 200);
+  assert.equal(await at(89 * 24, see), 401);
+});
+
+test('không chạy sau Cloudflare thì không tin header địa chỉ do người gọi tự ghi', async () => {
+  const other = await startServer({ port: 0, dbPath: ':memory:', mqtt: { url: broker.url }, apiKey: KEY });
+  const guess = (i) => fetch(`http://127.0.0.1:${other.port}/api/latest`, {
+    headers: { 'X-API-Key': 'sai', 'CF-Connecting-IP': `7.7.7.${i}` },
+  }).then((r) => r.status);
+  for (let i = 0; i < 10; i++) assert.equal(await guess(i), 401);
+  assert.equal(await guess(11), 429); // dò API key cũng bị chặn
+  await other.close();
 });

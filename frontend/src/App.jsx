@@ -7,11 +7,14 @@ import './App.css'
 
 const DEMO_USER = { id: 0, username: 'demo', name: 'Khách xem thử', role: 'owner' }
 
+const brokenInvite = () => (location.hash.startsWith('#invite') && !inviteCode(location.hash)
+  ? 'Link mời không đầy đủ. Hãy sao chép lại cả đường link rồi mở lại.' : '')
+
 export default function App() {
   const [connection, setConnection] = useState(readConnection)
   const [session, setSession] = useState(readSession)
   const [invite, setInvite] = useState(() => inviteCode(location.hash))
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(() => brokenInvite())
   // Mở link mời trong lúc đang xem demo thì dùng máy chủ thật.
   const baseUrl = connection.baseUrl || (invite ? defaultConnection.baseUrl : '')
   const token = session?.baseUrl === baseUrl ? session.token : undefined
@@ -27,7 +30,7 @@ export default function App() {
   }), [baseUrl, token])
 
   useEffect(() => {
-    const onHash = () => { const code = inviteCode(location.hash); if (code) setInvite(code) }
+    const onHash = () => { const code = inviteCode(location.hash); if (code) setInvite(code); else if (brokenInvite()) setMessage(brokenInvite()) }
     const onStorage = (event) => { if (event.key === SESSION_KEY || event.key === null) setSession(readSession()) }
     window.addEventListener('hashchange', onHash)
     window.addEventListener('storage', onStorage) // đăng nhập/đăng xuất ở tab khác

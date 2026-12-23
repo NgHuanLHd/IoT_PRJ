@@ -177,7 +177,7 @@ Một nhà có đúng một **chủ nhà** (`owner`), còn lại là **thành vi
 | `POST /api/auth/logout` | | thoát phiên đang dùng |
 | `PUT /api/auth/password` | `{current, password}` | các máy khác bị đăng xuất |
 | `GET /api/members` 👑 | | `{members, invites}` |
-| `POST /api/members/invites` 👑 | `{name}` | trả `{code, name, expiresAt}`, `code` chỉ hiện một lần |
+| `POST /api/members/invites` 👑 | `{name}` | trả `{id, code, name, expiresAt}`, `code` chỉ hiện một lần |
 | `DELETE /api/members/invites/:id` 👑 | | hủy link |
 | `POST /api/members/:id/reset` 👑 | | tạo link đặt lại mật khẩu, trả như trên |
 | `DELETE /api/members/:id` 👑 | | xóa thành viên, mất quyền ngay |
@@ -186,7 +186,8 @@ Một nhà có đúng một **chủ nhà** (`owner`), còn lại là **thành vi
 
 - Phiên dài 30 ngày và tự gia hạn khi còn dùng. Link mời dùng một lần, hết hạn sau 24 giờ.
 - Mật khẩu từ 8 ký tự, băm bằng scrypt. Token và mã mời chỉ lưu bản băm SHA-256.
-- Sai mật khẩu 5 lần trong 15 phút (cùng tài khoản và địa chỉ mạng) thì bị chặn tới hết 15 phút.
+- Đổi hoặc đặt lại mật khẩu thì mọi phiên cũ mất hiệu lực ngay.
+- Giới hạn thử sai trong 15 phút: 5 lần cho một tài khoản từ một địa chỉ mạng, 20 lần cho một địa chỉ mạng, 50 lần cho một tài khoản. Sai API key 10 lần từ một địa chỉ thì cũng bị chặn. Phiên đang mở không bị ảnh hưởng.
 
 ## 5. Lưu ý cho giao diện
 

@@ -1,6 +1,6 @@
 # Nhà thông minh — web và Android
 
-Giao diện web và app Android dùng chung mã nguồn React, đã ghép theo [Data Contract của backend TV2](https://github.com/NgHuanLHd/IoT_PRJ/blob/main/docs/DATA_CONTRACT.md): nhiệt độ, độ ẩm, ánh sáng; công tắc đèn 3 phòng, đèn ngoài trời, cửa; biểu đồ, cảnh báo và đổi ngưỡng. App mặc định kết nối địa chỉ Render do TV2 cung cấp; khi xóa URL trong màn hình Kết nối, app chạy chế độ demo mô phỏng.
+Giao diện web và app Android dùng chung mã nguồn React, đã ghép theo [Data Contract của backend TV2](https://github.com/NgHuanLHd/IoT_PRJ/blob/main/docs/DATA_CONTRACT.md): nhiệt độ, độ ẩm, ánh sáng; công tắc đèn 3 phòng, đèn ngoài trời, cửa; biểu đồ, cảnh báo và đổi ngưỡng. App mặc định kết nối địa chỉ Render do TV2 cung cấp; ở màn hình đăng nhập, mở **Dành cho người lắp đặt → Xem bản demo** để chạy với dữ liệu giả.
 
 ## Chạy web trên máy tính
 
@@ -40,11 +40,11 @@ Trong Android Studio chọn **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
 
 ## Ghép backend của thành viên 2
 
-Tải [repo backend](https://github.com/NgHuanLHd/IoT_PRJ) và chạy theo README của repo đó. Khi chưa có mạch, backend mở ba terminal: `npm run broker`, `npm start`, `npm run mock` (sau khi `npm install`). Kiểm tra `http://localhost:3000/api/latest?deviceId=mock-01` có `online: true`, rồi nhập mã thiết bị `mock-01` trong màn hình **Kết nối**. Khi dùng ESP32 thật thì đổi mã về `esp32-01`.
+Tải [repo backend](https://github.com/NgHuanLHd/IoT_PRJ) và chạy theo README của repo đó. Khi chưa có mạch, backend mở ba terminal: `npm run broker`, `npm start`, `npm run mock` (sau khi `npm install`). Kiểm tra `http://localhost:3000/api/health` có `mqttConnected: true`, rồi đổi mã thiết bị thành `mock-01` trong phần **Dành cho người lắp đặt**. Khi dùng ESP32 thật thì đổi mã về `esp32-01`.
 
-App đã điền sẵn URL gốc `https://iot-prj-smarthome.onrender.com` do TV2 cung cấp. Trên giao diện chọn **Kết nối** để thay địa chỉ khi cần (ví dụ `http://localhost:3000` nếu web và backend chạy cùng máy), rồi bấm **Lưu và kết nối**. Không thêm `/api/latest` vào URL. Có thể đặt `VITE_API_BASE_URL` trong `.env` trước khi build; URL nhập trong app được lưu trên thiết bị và có thể thay đổi mà không cần build lại. Để trống URL rồi lưu để trở về chế độ demo.
+App đã điền sẵn URL gốc `https://iot-prj-smarthome.onrender.com` do TV2 cung cấp. Mở **Dành cho người lắp đặt** ở màn hình đăng nhập để thay địa chỉ khi cần (ví dụ `http://localhost:3000` nếu web và backend chạy cùng máy), rồi bấm **Lưu và kết nối**. Không thêm `/api/latest` vào URL. Có thể đặt `VITE_API_BASE_URL` trong `.env` trước khi build; URL nhập trong app được lưu trên thiết bị và có thể thay đổi mà không cần build lại.
 
-Nếu TV2 đặt `API_KEY`, điền vào ô API key trong phần Kết nối. **Không có key trong mã nguồn, file `.env.example` hoặc bản build.** App chỉ giữ key trong phiên và gửi `X-API-Key` khi gọi `POST /api/commands` và `PUT /api/thresholds`. Các API đọc không cần key. Không nhập mật khẩu MQTT ở đây. Với web công khai, key người dùng nhập vẫn có thể bị đọc trên chính máy/trình duyệt của họ; cách này phù hợp demo nhóm, chưa phải bảo mật sản phẩm.
+Người dùng đăng nhập bằng tên và mật khẩu. App lưu mã phiên trong `localStorage` và gửi header `Authorization: Bearer`. Lần đầu, màn hình **Tạo tài khoản chủ nhà** cần API key do TV2 giữ; app không lưu key này. **Không có key trong mã nguồn, file `.env.example` hoặc bản build.** Link mời có dạng `https://<web>/#invite=<mã>`; trong app Android, link được tạo theo `VITE_WEB_URL`. Không nhập mật khẩu MQTT ở đây.
 
 App đọc `GET /api/latest` (`telemetry`, `state`, `online`) mỗi 5 giây; `/api/alerts` và `/api/thresholds` mỗi 30 giây; `/api/history?minutes=60&points=120` mỗi 30 giây khi đang mở màn hình Lịch sử. Không nên gọi dày hơn vì Render có thể chặn (lỗi 429). Màn hình **Cảnh báo** liệt kê cảnh báo và cho phép xem/sửa giới hạn min/max; để trống là `null` (không kiểm tra ngưỡng đó). Khi bật/tắt thiết bị, app gửi `POST /api/commands`, nhận `cmdId`, hỏi `GET /api/commands/:cmdId` cho đến khi mạch xác nhận `done` hoặc lệnh `timeout`. Công tắc chỉ thay trạng thái khi backend đã nhận state thật của mạch. Backend còn có chế độ nhà (`mode`), kịch bản (`scene`), thẻ RFID và nhật ký ra vào, app chưa làm các phần này.
 

@@ -4,6 +4,7 @@ Chuẩn chung cho TV1 (mạch), TV2 (backend), TV3 (giao diện). Tên biến **
 Muốn đổi phải báo cả nhóm và sửa đồng thời file này với `src/contract.js`.
 
 > **Trạng thái:** v2 theo phần cứng TV1 đã chốt ngày 22/12/2026. Bản trên Render đã chạy v2 từ ngày 23/12/2026.
+> Từ bản có đăng nhập (nhánh `feature/accounts`), mọi API trừ `/api/health` đều cần đăng nhập. Phần MQTT và firmware **không đổi**.
 > Nếu `firmware/README.md` khác file này ở phần REST API thì theo file này.
 
 ## 1. Tên biến
@@ -93,20 +94,27 @@ Chỉnh tay một thiết bị thì `scene` về `none`. Lệnh sai thì mạch 
 
 Địa chỉ gốc khi chạy trên máy: `http://localhost:3000`. `ts` luôn là mili-giây (`new Date(ts)` dùng được ngay).
 Các API nhận thêm `?deviceId=...`; bỏ qua thì lấy `esp32-01`. **Thử với mock thì thêm `?deviceId=mock-01`.**
-API có dấu 🔒 cần header `X-API-Key`.
+
+**Quyền truy cập.** Mọi API trong bảng đều cần đăng nhập, trừ `/api/health`. Gửi một trong hai header:
+
+- `Authorization: Bearer <token>`: phiên đăng nhập của người dùng, lấy từ `/api/auth/login`. Web và app dùng cách này.
+- `X-API-Key: <khóa>`: dành cho lệnh thử của nhóm, có quyền như chủ nhà. **Không** đưa khóa này cho người dùng.
+
+API có dấu 👑 chỉ chủ nhà gọi được, thành viên nhận `403`.
 
 | API | Chức năng |
 |---|---|
 | `GET /api/health` | server và MQTT còn sống không |
 | `GET /api/latest` | dữ liệu mới nhất + trạng thái thiết bị |
 | `GET /api/history?minutes=60&points=120` | dữ liệu vẽ biểu đồ |
-| `POST /api/commands` 🔒 | gửi lệnh điều khiển |
+| `POST /api/commands` | gửi lệnh điều khiển (`rfidAdd`, `rfidRemove` 👑) |
 | `GET /api/commands/:cmdId` | xem lệnh đã được mạch thực hiện chưa |
-| `GET /api/cards` 🔒 | danh sách thẻ RFID |
-| `GET /api/access?limit=50` 🔒 | nhật ký ra vào, mới nhất trước |
+| `GET /api/cards` 👑 | danh sách thẻ RFID |
+| `GET /api/access?limit=50` 👑 | nhật ký ra vào, mới nhất trước |
 | `GET /api/alerts?active=true&limit=50` | danh sách cảnh báo, mới nhất trước |
 | `GET /api/thresholds` | xem ngưỡng |
-| `PUT /api/thresholds` 🔒 | đổi ngưỡng |
+| `PUT /api/thresholds` 👑 | đổi ngưỡng |
+| `/api/auth/...`, `/api/members/...` | đăng nhập và thành viên, xem mục 4 |
 
 **GET /api/latest** – `telemetry` hoặc `state` là `null` nếu chưa từng nhận. `online` là `false` khi mạch mất kết nối hoặc quá 15 giây không có dữ liệu. Không có `rfidCards`.
 ```json
@@ -147,11 +155,42 @@ Thêm thẻ trùng, thêm khi đủ 10 thẻ, hoặc xóa thẻ không có thì 
 {"temperature": {"min": null, "max": 35}, "humidity": {"max": 85}}
 ```
 
-**Lỗi** luôn có dạng `{"error": "mô tả"}`: `400` dữ liệu sai, `401` sai khóa, `404` không tìm thấy, `503` backend chưa nối được broker.
+**Lỗi** luôn có dạng `{"error": "mô tả"}`: `400` dữ liệu sai, `401` chưa đăng nhập, phiên hết hạn hoặc sai khóa, `403` không đủ quyền, `404` không tìm thấy, `409` trùng tên hoặc đã có chủ nhà, `429` thử mật khẩu sai quá nhiều, `503` backend chưa nối được broker hoặc đang bận.
 
-## 4. Lưu ý cho giao diện
+## 4. Đăng nhập và thành viên
+
+Một nhà có đúng một **chủ nhà** (`owner`), còn lại là **thành viên** (`member`).
+
+| Việc | Chủ nhà | Thành viên |
+|---|---|---|
+| Xem số đo, lịch sử, cảnh báo; bật tắt đèn; mở cửa; đổi chế độ, kịch bản | Có | Có |
+| Đổi ngưỡng, quản lý thẻ, mời và xóa thành viên | Có | Không |
+
+| API | Gửi | Ghi chú |
+|---|---|---|
+| `GET /api/auth/status` | | `{"hasOwner": true}`, không cần đăng nhập |
+| `POST /api/auth/setup` | `{username, name, password}` + `X-API-Key` | tạo chủ nhà, chỉ được một lần |
+| `POST /api/auth/recover` | `{password}` + `X-API-Key` | chủ nhà quên mật khẩu |
+| `POST /api/auth/login` | `{username, password}` | |
+| `POST /api/auth/invite` | `{code}` | xem link mời còn dùng được không |
+| `POST /api/auth/accept` | `{code, username, password}` | nhận lời mời; link đặt lại mật khẩu thì không cần `username` |
+| `POST /api/auth/logout` | | thoát phiên đang dùng |
+| `PUT /api/auth/password` | `{current, password}` | các máy khác bị đăng xuất |
+| `GET /api/members` 👑 | | `{members, invites}` |
+| `POST /api/members/invites` 👑 | `{name}` | trả `{code, name, expiresAt}`, `code` chỉ hiện một lần |
+| `DELETE /api/members/invites/:id` 👑 | | hủy link |
+| `POST /api/members/:id/reset` 👑 | | tạo link đặt lại mật khẩu, trả như trên |
+| `DELETE /api/members/:id` 👑 | | xóa thành viên, mất quyền ngay |
+
+`setup`, `recover`, `login`, `accept` trả về `{"token": "...", "user": {"id": 1, "username": "lan", "name": "Lan", "role": "member"}}`.
+
+- Phiên dài 30 ngày và tự gia hạn khi còn dùng. Link mời dùng một lần, hết hạn sau 24 giờ.
+- Mật khẩu từ 8 ký tự, băm bằng scrypt. Token và mã mời chỉ lưu bản băm SHA-256.
+- Sai mật khẩu 5 lần trong 15 phút (cùng tài khoản và địa chỉ mạng) thì bị chặn tới hết 15 phút.
+
+## 5. Lưu ý cho giao diện
 
 - Để mã thiết bị ở **một chỗ** trong code: `mock-01` khi thử, `esp32-01` khi chạy thật.
 - `state` có thể là `null`, `temperature` có thể là `null`: hiện `--`, không hiện `0`.
-- Làm ô nhập API key và lưu trong trình duyệt. Không ghi khóa vào code.
+- Nhận `401` thì xóa phiên và đưa về màn hình đăng nhập. Không lưu API key trong app, không ghi khóa vào code.
 - Gửi lệnh xong thì hỏi `GET /api/commands/:cmdId` tới khi `done` hoặc `timeout`, rồi mới đổi nút.

@@ -1,13 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
+import { assertOwner, createAuth } from './auth.js';
 import { MAX_CARDS, NUMERIC_SENSORS, parseCommand } from './contract.js';
+import { HttpError } from './errors.js';
 
 const STALE_MS = 15_000;
-
-class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
 
 function intParam(query, name, fallback, max) {
   if (query[name] === undefined) return fallback;
@@ -18,19 +16,20 @@ function intParam(query, name, fallback, max) {
   return n;
 }
 
-export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
+export function createApi({ db, mqtt, apiKey, trustProxy, defaultDeviceId }) {
+  const auth = createAuth({ db, apiKey, trustProxy });
+  const { requireOwner } = auth;
   const app = express();
-  app.use(cors());
+  app.disable('x-powered-by');
+  // Header Authorization làm trình duyệt hỏi trước (preflight); cho nhớ 2 giờ để không gấp đôi số lần gọi.
+  app.use(cors({ maxAge: 7200 }));
   app.use(express.json());
+  app.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
   const deviceOf = (req) => {
     const id = req.query.deviceId ?? defaultDeviceId;
     if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) throw new HttpError(400, 'deviceId không hợp lệ');
     return id;
-  };
-  const requireKey = (req, res, next) => {
-    if (apiKey && req.get('X-API-Key') !== apiKey) throw new HttpError(401, 'Thiếu hoặc sai X-API-Key');
-    next();
   };
 
   // Mạch không trả lời khi thêm/xóa thẻ thất bại, nên báo lỗi sớm thay vì để người dùng chờ timeout.
@@ -46,11 +45,16 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
 
   app.get('/api/health', (req, res) => res.json({ ok: true, mqttConnected: mqtt.connected }));
 
+  app.use('/api/auth', auth.open);
+  app.use(auth.requireLogin); // mọi API phía dưới đều phải đăng nhập
+  app.use('/api/auth', auth.account);
+  app.use('/api/members', auth.members);
+
   app.get('/api/latest', async (req, res) => {
     const deviceId = deviceOf(req);
     const telemetry = await db.latest(deviceId);
     const { online, state } = await db.device(deviceId);
-    if (state) delete state.rfidCards; // API này không cần khóa, mã thẻ chỉ có ở /api/cards
+    if (state) delete state.rfidCards; // thành viên cũng gọi được API này, mã thẻ chỉ chủ nhà mới xem được
     const fresh = telemetry !== null && Date.now() - telemetry.ts <= STALE_MS;
     res.json({ deviceId, online: online && fresh, telemetry, state });
   });
@@ -62,9 +66,10 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
     res.json({ deviceId, points: await db.history(deviceId, Date.now() - span, bucket) });
   });
 
-  app.post('/api/commands', requireKey, async (req, res) => {
+  app.post('/api/commands', async (req, res) => {
     const { target, value, error } = parseCommand(req.body);
     if (error) throw new HttpError(400, error);
+    if (target === 'rfidAdd' || target === 'rfidRemove') assertOwner(req.user);
     const deviceId = deviceOf(req);
     await checkCard(deviceId, target, value);
     const command = { cmdId: randomBytes(4).toString('hex'), deviceId, target, value, ts: Date.now() };
@@ -80,13 +85,13 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
     res.json(command);
   });
 
-  app.get('/api/cards', requireKey, async (req, res) => {
+  app.get('/api/cards', requireOwner, async (req, res) => {
     const deviceId = deviceOf(req);
     const { state } = await db.device(deviceId);
     res.json({ deviceId, max: MAX_CARDS, cards: state?.rfidCards ?? [] });
   });
 
-  app.get('/api/access', requireKey, async (req, res) => {
+  app.get('/api/access', requireOwner, async (req, res) => {
     const limit = intParam(req.query, 'limit', 50, 500);
     res.json({ logs: await db.access(deviceOf(req), limit) });
   });
@@ -98,7 +103,7 @@ export function createApi({ db, mqtt, apiKey, defaultDeviceId }) {
 
   app.get('/api/thresholds', async (req, res) => res.json(await db.thresholds()));
 
-  app.put('/api/thresholds', requireKey, async (req, res) => {
+  app.put('/api/thresholds', requireOwner, async (req, res) => {
     const current = await db.thresholds();
     const updates = Object.entries(req.body ?? {}).map(([metric, change]) => {
       if (!NUMERIC_SENSORS.includes(metric)) throw new HttpError(400, `Không có cảm biến "${metric}"`);

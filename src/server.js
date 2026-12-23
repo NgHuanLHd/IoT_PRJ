@@ -1,12 +1,13 @@
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createApi } from './api.js';
 import { openDb } from './db.js';
 import { connectMqtt } from './mqtt.js';
 
-export async function startServer({ port, databaseUrl, dbPath, mqtt: mqttConfig, apiKey, defaultDeviceId }) {
+export async function startServer({ port, databaseUrl, dbPath, mqtt: mqttConfig, apiKey, trustProxy, defaultDeviceId }) {
   const db = await openDb({ databaseUrl, path: dbPath });
   const mqtt = connectMqtt(mqttConfig, db);
-  const http = createApi({ db, mqtt, apiKey, defaultDeviceId }).listen(port);
+  const http = createApi({ db, mqtt, apiKey, trustProxy, defaultDeviceId }).listen(port);
   await once(http, 'listening');
   return {
     dbKind: db.kind,
@@ -22,6 +23,8 @@ export async function startServer({ port, databaseUrl, dbPath, mqtt: mqttConfig,
 
 if (import.meta.main ?? process.argv[1]?.endsWith('server.js')) {
   const { env } = process;
+  // Quên đặt API_KEY thì tạo khóa tạm thay vì để ngỏ server.
+  const apiKey = env.API_KEY || randomBytes(16).toString('hex');
   const server = await startServer({
     port: Number(env.PORT || 3000),
     databaseUrl: env.DATABASE_URL,
@@ -31,12 +34,13 @@ if (import.meta.main ?? process.argv[1]?.endsWith('server.js')) {
       username: env.MQTT_USERNAME,
       password: env.MQTT_PASSWORD,
     },
-    apiKey: env.API_KEY,
+    apiKey,
+    trustProxy: Boolean(env.RENDER), // Render tự đặt biến này
     defaultDeviceId: env.DEVICE_ID || 'esp32-01',
   });
   console.log(`[http] http://localhost:${server.port}/api/health`);
   console.log(`[db] ${server.dbKind}`);
-  if (!env.API_KEY) console.warn('[http] CẢNH BÁO: chưa đặt API_KEY, ai gọi được server cũng điều khiển được nhà');
+  if (!env.API_KEY) console.warn(`[http] Chưa đặt API_KEY, dùng khóa tạm cho lần chạy này: ${apiKey}`);
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => server.close().finally(() => process.exit(0)));
   }

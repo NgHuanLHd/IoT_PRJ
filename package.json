@@ -10,7 +10,7 @@
     "start": "node --env-file-if-exists=.env src/server.js",
     "mock": "node --env-file-if-exists=.env scripts/mock.js",
     "broker": "node --env-file-if-exists=.env scripts/broker.js",
-    "test": "node --test test/e2e.test.js"
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

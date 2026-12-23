@@ -1,44 +1,50 @@
-// Data Contract: https://github.com/NgHuanLHd/IoT_PRJ/blob/main/docs/DATA_CONTRACT.md
-export const defaultApiBase = import.meta.env?.VITE_API_BASE_URL || 'https://iot-prj-smarthome.onrender.com'
-export const defaultDeviceId = 'esp32-01' // mạch thật; mock dùng mock-01
+// Data Contract: docs/DATA_CONTRACT.md
 
-export function cleanDeviceId(value) {
-  const id = value.trim() || defaultDeviceId
-  if (!/^[\w-]{1,64}$/.test(id)) throw new Error('Mã thiết bị chỉ gồm chữ không dấu, số, dấu - và _.')
-  return id
-}
-
-export function cleanBase(value) {
-  const trimmed = value.trim().replace(/\/+$/, '')
-  if (!trimmed) return ''
-  const url = new URL(trimmed)
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
-    throw new Error('Nhập URL gốc dạng https://ten-backend (không có /api).')
+/** token: mã phiên đăng nhập. onExpired: được gọi khi phiên hết hạn hoặc bị chủ nhà thu hồi. */
+export function createClient(base, { token, onExpired } = {}) {
+  async function call(path, { method = 'GET', body, key } = {}) {
+    const response = await fetch(base + '/api' + path, {
+      method,
+      headers: {
+        ...(body && { 'Content-Type': 'application/json' }),
+        ...(token && { Authorization: 'Bearer ' + token }),
+        ...(key && { 'X-API-Key': key }),
+      },
+      body: body && JSON.stringify(body),
+    }).catch(() => { throw new Error('Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại') })
+    const data = await response.json().catch(() => ({}))
+    if (response.ok) return data
+    if (response.status === 401 && token) onExpired?.()
+    throw Object.assign(new Error(data.error || `Máy chủ trả lỗi HTTP ${response.status}`), { status: response.status })
   }
-  return url.origin
-}
+  const send = (method) => (path, body, key) => call(path, { method, body, key })
+  const post = send('POST')
+  const put = send('PUT')
+  const remove = send('DELETE')
+  const query = (deviceId) => '?deviceId=' + encodeURIComponent(deviceId)
 
-async function request(base, path, { key, ...options } = {}) {
-  const response = await fetch(base + path, {
-    ...options,
-    headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(key ? { 'X-API-Key': key } : {}) },
-  })
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}))
-    throw new Error(body.error || `Máy chủ trả lỗi HTTP ${response.status}`)
+  return {
+    status: () => call('/auth/status'),
+    login: (form) => post('/auth/login', form),
+    setup: ({ key, ...form }) => post('/auth/setup', form, key),
+    recover: ({ key, ...form }) => post('/auth/recover', form, key),
+    invitation: (code) => post('/auth/invite', { code }),
+    accept: (form) => post('/auth/accept', form),
+    logout: () => post('/auth/logout'),
+    changePassword: (form) => put('/auth/password', form),
+
+    members: () => call('/members'),
+    invite: (name) => post('/members/invites', { name }),
+    cancelInvite: (id) => remove('/members/invites/' + id),
+    resetMember: (id) => post(`/members/${id}/reset`),
+    removeMember: (id) => remove('/members/' + id),
+
+    latest: (deviceId) => call('/latest' + query(deviceId)),
+    history: (deviceId) => call(`/history${query(deviceId)}&minutes=60&points=120`),
+    alerts: (deviceId) => call(`/alerts${query(deviceId)}&limit=50`),
+    thresholds: () => call('/thresholds'),
+    updateThresholds: (values) => put('/thresholds', values),
+    sendCommand: (deviceId, target, value) => post('/commands' + query(deviceId), { target, value }),
+    command: (cmdId) => call('/commands/' + encodeURIComponent(cmdId)),
   }
-  return response.json()
 }
-
-const query = (deviceId) => `?deviceId=${encodeURIComponent(deviceId)}`
-export const latest = (base, deviceId) => request(base, `/api/latest${query(deviceId)}`)
-export const history = (base, deviceId) => request(base, `/api/history${query(deviceId)}&minutes=60&points=120`)
-export const alerts = (base, deviceId) => request(base, `/api/alerts${query(deviceId)}&limit=50`)
-export const thresholds = (base) => request(base, '/api/thresholds')
-export const updateThresholds = (base, values, key) => request(base, '/api/thresholds', {
-  key, method: 'PUT', body: JSON.stringify(values),
-})
-export const sendCommand = (base, deviceId, target, value, key) => request(base, `/api/commands${query(deviceId)}`, {
-  key, method: 'POST', body: JSON.stringify({ target, value }),
-})
-export const command = (base, cmdId) => request(base, `/api/commands/${encodeURIComponent(cmdId)}`)

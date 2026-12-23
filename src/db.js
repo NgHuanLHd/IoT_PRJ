@@ -67,6 +67,17 @@ export async function openDb({ databaseUrl, path }) {
       event TEXT NOT NULL, detail TEXT, door INTEGER, mode TEXT)`,
     'CREATE INDEX IF NOT EXISTS idx_access ON access_logs(device_id, id)',
     'CREATE TABLE IF NOT EXISTS thresholds (metric TEXT PRIMARY KEY, min DOUBLE PRECISION, max DOUBLE PRECISION)',
+    `CREATE TABLE IF NOT EXISTS users (
+      id ${idColumn}, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL,
+      password_hash TEXT NOT NULL, created_at BIGINT NOT NULL)`,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_one_owner ON users(role) WHERE role = 'owner'", // chỉ một chủ nhà
+    `CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL)`,
+    // user_id có giá trị: link đặt lại mật khẩu cho thành viên đó, thay vì mời người mới.
+    `CREATE TABLE IF NOT EXISTS invites (
+      id ${idColumn}, code_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      user_id BIGINT REFERENCES users(id) ON DELETE CASCADE, expires_at BIGINT NOT NULL)`,
   ]) await query(sql);
   // CREATE TABLE IF NOT EXISTS không sửa bảng cũ: dừng ngay với lời báo rõ, thay vì chạy mà không lưu được gì.
   try {
@@ -157,5 +168,53 @@ export async function openDb({ databaseUrl, path }) {
       (await query('SELECT metric, min, max FROM thresholds')).map(({ metric, min, max }) => [metric, { min, max }])),
     setThreshold: (metric, { min, max }) => query(
       'UPDATE thresholds SET min = ?, max = ? WHERE metric = ?', [min, max, metric]),
+
+    owner: () => first("SELECT id, username, name, role FROM users WHERE role = 'owner'"),
+    userByName: async (username) => (await first(
+      'SELECT id, username, name, role, password_hash AS "passwordHash" FROM users WHERE username = ?',
+      [username])) ?? undefined,
+    members: () => query(
+      'SELECT id, username, name, role, created_at AS "createdAt" FROM users ORDER BY id'),
+    /** Trả về id, hoặc undefined nếu trùng tên đăng nhập hay đã có chủ nhà. */
+    addUser: async (u) => (await first(
+      `INSERT INTO users (username, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT DO NOTHING RETURNING id`, [u.username, u.name, u.role, u.passwordHash, Date.now()]))?.id,
+    // Phiên và link đặt lại mật khẩu của người này bị xóa theo (ON DELETE CASCADE).
+    deleteMember: async (id) => Boolean(await first(
+      "DELETE FROM users WHERE id = ? AND role = 'member' RETURNING id", [id])),
+    /** Đổi mật khẩu thì các phiên khác và link đặt lại đang chờ đều mất hiệu lực. */
+    async setPassword(id, passwordHash, keepSession = '') {
+      await query('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, id]);
+      await query('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [id, keepSession]);
+      await query('DELETE FROM invites WHERE user_id = ?', [id]);
+    },
+
+    async addSession(tokenHash, userId, now, expiresAt) {
+      await query('DELETE FROM sessions WHERE expires_at <= ?', [now]);
+      await query('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+        [tokenHash, userId, now, expiresAt]);
+    },
+    session: (tokenHash, now) => first(
+      `SELECT u.id, u.username, u.name, u.role, s.expires_at AS "expiresAt"
+        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
+      [tokenHash, now]),
+    extendSession: (tokenHash, expiresAt) => query(
+      'UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [expiresAt, tokenHash]),
+    endSession: (tokenHash) => query('DELETE FROM sessions WHERE token_hash = ?', [tokenHash]),
+
+    async addInvite({ codeHash, name, userId, expiresAt }) {
+      await query('DELETE FROM invites WHERE expires_at <= ? OR user_id = ?', [Date.now(), userId]);
+      await query('INSERT INTO invites (code_hash, name, user_id, expires_at) VALUES (?, ?, ?, ?)',
+        [codeHash, name, userId, expiresAt]);
+    },
+    invite: (codeHash, now) => first(
+      `SELECT i.id, i.name, i.expires_at AS "expiresAt", i.user_id AS "userId", u.username
+        FROM invites i LEFT JOIN users u ON u.id = i.user_id WHERE i.code_hash = ? AND i.expires_at > ?`,
+      [codeHash, now]),
+    invites: async (now) => (await query(
+      'SELECT id, name, user_id, expires_at AS "expiresAt" FROM invites WHERE expires_at > ? ORDER BY id', [now]))
+      .map(({ user_id: userId, ...i }) => ({ ...i, reset: userId !== null })),
+    /** Xóa link mời; false nếu vừa có người khác dùng mất. */
+    useInvite: async (id) => Boolean(await first('DELETE FROM invites WHERE id = ? RETURNING id', [id])),
   };
 }

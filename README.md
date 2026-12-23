@@ -61,7 +61,11 @@ npm start
 npm run mock
 ```
 
-Mở <http://localhost:3000/api/latest?deviceId=mock-01> để xem dữ liệu.
+Backend in ra một `API_KEY` tạm nếu chưa đặt trong `.env`. Xem thử dữ liệu (PowerShell, thay `<key>`):
+
+```powershell
+Invoke-RestMethod 'http://localhost:3000/api/latest?deviceId=mock-01' -Headers @{'X-API-Key'='<key>'}
+```
 
 Chạy lệnh sau để kiểm thử toàn luồng:
 
@@ -88,7 +92,7 @@ Gửi thông tin kết nối cho TV1 và TV3 qua tin nhắn riêng, không đưa
 | Host | Address trong trang Overview của EMQX | URL Backend REST API, không cần MQTT |
 | Port | `8883` (TLS, dùng `WiFiClientSecure`) | Theo URL Backend (HTTPS khi dùng Render) |
 | Username / Password | Tài khoản MQTT riêng cho mạch | Không cần tài khoản MQTT |
-| API Key | Không cần cho kết nối MQTT | `API_KEY` do TV2 cung cấp nếu Backend có đặt |
+| API Key | Không cần cho kết nối MQTT | Không cần: đăng nhập bằng tài khoản do chủ nhà mời |
 | Chứng chỉ CA | Tải ở trang Overview, nạp bằng `setCACert()` | Không cần cấu hình chứng chỉ MQTT |
 
 Mock dùng mã `mock-01`, mạch thật dùng `esp32-01`, nên hai bên không lẫn dữ liệu. Muốn đổi mã của mock thì đặt `MOCK_DEVICE_ID`.
@@ -104,7 +108,7 @@ Mock dùng mã `mock-01`, mạch thật dùng `esp32-01`, nên hai bên không l
 | `NODE_VERSION` | `24.24.0` (theo cấu hình của TV2) |
 | `DATABASE_URL` | Internal Database URL ở bước 1 |
 | `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` | Giống cấu hình `.env` của Backend |
-| `API_KEY` | Chuỗi ngẫu nhiên, bắt buộc khi triển khai theo cấu hình này |
+| `API_KEY` | Chuỗi ngẫu nhiên dài từ 32 ký tự. Dùng để tạo tài khoản chủ nhà lần đầu; giữ kín như mật khẩu |
 
 4. Có thể dùng dịch vụ giám sát (ví dụ UptimeRobot) để gọi `https://<ten-service>.onrender.com/api/health` mỗi 5 phút, nếu phù hợp với chính sách dịch vụ. Theo hướng dẫn ban đầu, gói miễn phí tự ngủ sau 15 phút không có request; khi Backend ngủ, Backend không nghe MQTT.
 
@@ -112,7 +116,9 @@ Backend hiện tại: <https://iot-prj-smarthome.onrender.com>.
 
 Kiểm tra trạng thái: <https://iot-prj-smarthome.onrender.com/api/health>.
 
-Kiểm tra dữ liệu: <https://iot-prj-smarthome.onrender.com/api/latest>.
+Các API khác cần đăng nhập, nên xem dữ liệu trên web.
+
+**Lần đầu có chức năng đăng nhập (hoặc sau khi tạo database mới):** deploy Backend trước, deploy Web ngay sau đó. Mở web, app sẽ hiện màn hình **Tạo tài khoản chủ nhà**; nhập `API_KEY` một lần ở đó. Bản Web và app Android cũ không dùng được với Backend mới.
 
 Lưu ý:
 
@@ -144,7 +150,7 @@ Mã nguồn Frontend được đặt trong thư mục `frontend/`, tách riêng 
 - Điều khiển đèn 3 phòng, đèn ngoài trời (bật tay hoặc tự động) và cửa.
 - Hiển thị biểu đồ lịch sử dữ liệu cảm biến.
 - Theo dõi cảnh báo và cấu hình ngưỡng cảnh báo.
-- Cấu hình địa chỉ Backend, mã thiết bị và API Key tại màn hình Kết nối.
+- Đăng nhập bằng tên và mật khẩu; chủ nhà mời, xóa thành viên trong gia đình tại màn hình Tài khoản.
 - Đồng bộ dữ liệu và trạng thái thiết bị giữa Web và ứng dụng Android thông qua Backend chung.
 
 ### 4.3. Chạy giao diện Web
@@ -167,16 +173,13 @@ Backend mặc định của Frontend:
 https://iot-prj-smarthome.onrender.com
 ```
 
-Vào mục **Kết nối** trên giao diện:
+Mở web rồi đăng nhập. Người đầu tiên tạo tài khoản chủ nhà bằng `API_KEY`; những người khác vào bằng link mời của chủ nhà (**Tài khoản → Thành viên**).
 
-1. Kiểm tra URL Backend (chỉ nhập URL gốc, không thêm `/api`).
-2. Chọn mã thiết bị: `esp32-01` cho mạch thật, `mock-01` khi thử với Mock.
-3. Nhập API Key do TV2 cung cấp nếu Backend yêu cầu xác thực thao tác điều khiển hoặc cập nhật ngưỡng.
-4. Lưu cấu hình và kiểm tra dữ liệu tại màn hình Tổng quan.
+Địa chỉ Backend và mã thiết bị đã có sẵn. Khi cần đổi (ví dụ thử với `mock-01`), mở **Dành cho người lắp đặt** ở màn hình đăng nhập, hoặc **Tài khoản → Cài đặt kỹ thuật** nếu là chủ nhà.
 
 Không cần chạy Backend local nếu đang sử dụng Backend Render.
 
-Nếu muốn kiểm thử toàn bộ hệ thống local, chạy Backend, Broker và Mock theo mục 3.1 rồi nhập `http://localhost:3000` và mã thiết bị `mock-01` vào mục Kết nối trên Web. Backend cần cho phép request từ origin của Web nếu hai dịch vụ khác origin.
+Nếu muốn kiểm thử toàn bộ hệ thống local, chạy Backend, Broker và Mock theo mục 3.1 rồi nhập `http://localhost:3000` và mã thiết bị `mock-01` vào mục **Dành cho người lắp đặt**. Backend cần cho phép request từ origin của Web nếu hai dịch vụ khác origin.
 
 Có thể cấu hình URL mặc định bằng cách copy `frontend/.env.example` thành `frontend/.env` và chỉnh `VITE_API_BASE_URL`. Không đưa API Key thật vào biến môi trường của Vite vì các biến `VITE_` có thể xuất hiện trong bản build phía client.
 
@@ -209,7 +212,7 @@ Trên điện thoại Android (ví dụ Samsung):
 3. Vào **Cài đặt > Cài đặt cho người phát triển**, bật **Gỡ lỗi USB (USB Debugging)**.
 4. Kết nối điện thoại với máy tính bằng cáp USB hỗ trợ truyền dữ liệu và chấp nhận yêu cầu cho phép gỡ lỗi USB.
 5. Trong Android Studio, chờ Gradle Sync hoàn tất, chọn điện thoại và nhấn **Run**.
-6. Mở ứng dụng, vào mục **Kết nối**, nhập URL Backend Render và API Key nếu cần.
+6. Mở ứng dụng và đăng nhập. Người mới mở link mời bằng trình duyệt, hoặc bấm **Tôi có link mời** trong app rồi dán link.
 
 Sau khi cài đặt thành công, có thể ngắt cáp USB, đóng Android Studio và mở ứng dụng trực tiếp trên điện thoại. Điện thoại chỉ cần kết nối Internet nếu sử dụng Backend Render.
 
@@ -243,17 +246,19 @@ Có thể chuyển file APK sang điện thoại và cài đặt thủ công. An
 
 ### 4.6. REST API sử dụng trong Frontend
 
-Thiết bị mặc định: `esp32-01`, đổi được trong mục Kết nối. Trạng thái hiện tại cập nhật mỗi 5 giây; cảnh báo và lịch sử mỗi 30 giây, để không bị Render chặn vì gọi quá dày. Màn hình Web và Android dùng chung các hàm gọi API trong `frontend/src/lib/api.js`.
+Thiết bị mặc định: `esp32-01`, đổi được trong phần cài đặt kỹ thuật. Trạng thái hiện tại cập nhật mỗi 5 giây; cảnh báo và lịch sử mỗi 30 giây, để không bị Render chặn vì gọi quá dày. Màn hình Web và Android dùng chung các hàm gọi API trong `frontend/src/lib/api.js`.
 
-| Phương thức | Endpoint | Chức năng | API Key |
+| Phương thức | Endpoint | Chức năng | Ai dùng được |
 | --- | --- | --- | --- |
-| GET | `/api/latest?deviceId=esp32-01` | Dữ liệu và trạng thái mới nhất | Không |
-| GET | `/api/history?deviceId=esp32-01&minutes=60&points=120` | Lịch sử dữ liệu cảm biến | Không |
-| GET | `/api/alerts?deviceId=esp32-01&limit=50` | Danh sách cảnh báo | Không |
-| GET | `/api/thresholds` | Đọc ngưỡng cảnh báo | Không |
-| PUT | `/api/thresholds` | Cập nhật ngưỡng cảnh báo | Có, nếu Backend yêu cầu |
-| POST | `/api/commands?deviceId=esp32-01` | Gửi lệnh điều khiển | Có, nếu Backend yêu cầu |
-| GET | `/api/commands/{cmdId}` | Kiểm tra trạng thái lệnh | Không |
+| POST | `/api/auth/login`, `/api/auth/accept` | Đăng nhập, nhận lời mời | Mọi người |
+| GET | `/api/latest?deviceId=esp32-01` | Dữ liệu và trạng thái mới nhất | Đã đăng nhập |
+| GET | `/api/history?deviceId=esp32-01&minutes=60&points=120` | Lịch sử dữ liệu cảm biến | Đã đăng nhập |
+| GET | `/api/alerts?deviceId=esp32-01&limit=50` | Danh sách cảnh báo | Đã đăng nhập |
+| GET | `/api/thresholds` | Đọc ngưỡng cảnh báo | Đã đăng nhập |
+| PUT | `/api/thresholds` | Cập nhật ngưỡng cảnh báo | Chủ nhà |
+| POST | `/api/commands?deviceId=esp32-01` | Gửi lệnh điều khiển | Đã đăng nhập |
+| GET | `/api/commands/{cmdId}` | Kiểm tra trạng thái lệnh | Đã đăng nhập |
+| | `/api/members/...` | Mời, xóa, đặt lại mật khẩu thành viên | Chủ nhà |
 
 Ví dụ dữ liệu gửi khi bật đèn:
 
@@ -266,17 +271,18 @@ Ví dụ dữ liệu gửi khi bật đèn:
 
 Các thiết bị điều khiển: `room1`, `room2`, `room3`, `outdoor`, `outdoorAuto`, `door` (tự đóng sau 5 giây).
 
-Frontend gửi header `X-API-Key` khi gọi các API ghi dữ liệu cần xác thực. Xem [DATA_CONTRACT.md](docs/DATA_CONTRACT.md) để biết chuẩn dữ liệu chung và [Frontend README](frontend/README.md) để biết hướng dẫn chi tiết.
+Frontend gửi mã phiên trong header `Authorization`. Xem [DATA_CONTRACT.md](docs/DATA_CONTRACT.md) để biết chuẩn dữ liệu chung và [Frontend README](frontend/README.md) để biết hướng dẫn chi tiết.
 
 ### 4.7. Bảo mật Frontend
 
 - Không ghi trực tiếp API Key thật vào mã nguồn, `.env.example` hoặc bản build.
-- Người dùng nhập API Key tại màn hình Kết nối. Frontend lưu Key trong phiên bằng `sessionStorage` và gửi qua header `X-API-Key` khi điều khiển thiết bị hoặc cập nhật ngưỡng.
+- Mỗi người có tài khoản riêng. Frontend chỉ lưu mã phiên (`localStorage`), không lưu mật khẩu hay API Key. API Key chỉ nhập một lần khi tạo tài khoản chủ nhà hoặc khi chủ nhà quên mật khẩu.
+- Chủ nhà xóa thành viên thì mọi máy của người đó bị đăng xuất ngay.
 - Không nhập mật khẩu MQTT vào Web hoặc Android.
-- Sử dụng HTTPS khi kết nối Backend Render. Không gửi Key qua HTTP trên mạng không tin cậy.
+- Sử dụng HTTPS khi kết nối Backend Render. Không đăng nhập qua HTTP trên mạng không tin cậy.
 - Không commit file `.env`, `node_modules/`, `dist/`, thư mục build Android, cấu hình SDK riêng của máy hoặc khóa ký ứng dụng.
 
-API Key nhập vào trình duyệt vẫn có thể bị đọc bởi người có quyền truy cập vào phiên trình duyệt hoặc mã JavaScript chạy cùng origin. Cơ chế hiện tại phù hợp với demo học tập, chưa phải cơ chế xác thực và phân quyền hoàn chỉnh cho sản phẩm thực tế.
+Mã phiên lưu trong trình duyệt có thể bị đọc bởi người dùng được máy đó. Mất điện thoại thì đổi mật khẩu: các máy khác sẽ bị đăng xuất.
 
 ## 5. Hướng dẫn demo toàn hệ thống
 
@@ -302,7 +308,7 @@ npm run dev
 ```
 
 5. Mở Web tại địa chỉ Vite hiển thị và mở ứng dụng Android đã cài trên điện thoại.
-6. Kiểm tra cả hai cùng kết nối Backend Render, cùng mã thiết bị `mock-01`, nhập API Key nếu cần điều khiển.
+6. Kiểm tra cả hai cùng kết nối Backend Render, cùng mã thiết bị `mock-01` (đổi trong phần cài đặt kỹ thuật) và đã đăng nhập.
 7. Kiểm tra dữ liệu cảm biến, trạng thái thiết bị, biểu đồ, cảnh báo và chức năng điều khiển.
 8. Thử bật/tắt đèn hoặc mở cửa từ Web, sau đó quan sát trạng thái trên Android; tiếp tục thử theo chiều ngược lại.
 
@@ -310,7 +316,7 @@ Trong chế độ này không cần chạy `npm run broker` hoặc `npm start` t
 
 ### 5.2. Demo bằng ESP32 thật
 
-1. Đổi mã thiết bị trong mục Kết nối về `esp32-01` nếu trước đó dùng Mock.
+1. Đổi mã thiết bị trong phần cài đặt kỹ thuật về `esp32-01` nếu trước đó dùng Mock.
 2. Cấp nguồn cho ESP32, kiểm tra kết nối Wi-Fi và MQTT Cloud.
 3. Kiểm tra Backend Render đang hoạt động và có dữ liệu từ ESP32.
 4. Chạy Web theo mục 4.3 và mở ứng dụng Android trên điện thoại.
@@ -349,6 +355,7 @@ IoT_PRJ/
 │   ├── mqtt.js
 │   ├── alerts.js
 │   ├── api.js
+│   ├── auth.js
 │   └── db.js
 ├── test/
 ├── firmware/
@@ -385,13 +392,17 @@ Các file và thư mục chính:
 | `src/mqtt.js` | Nghe Broker, lưu DB và gửi lệnh |
 | `src/alerts.js` | Kiểm tra ngưỡng cảnh báo |
 | `src/api.js` | REST API |
+| `src/auth.js` | Đăng nhập, phân quyền, lời mời |
 | `src/db.js` | SQLite trên máy, PostgreSQL khi có `DATABASE_URL` |
 | `scripts/mock.js` | Giả lập mạch ESP32 |
 | `scripts/broker.js` | Broker nội bộ để phát triển |
 | `test/` | Kiểm thử Backend |
 | `firmware/` | Code ESP32 của TV1 |
 | `frontend/` | Mã nguồn Web và Android |
-| `frontend/src/App.jsx` | Giao diện và logic ứng dụng |
+| `frontend/src/App.jsx` | Chọn hiện màn hình đăng nhập hay bảng điều khiển |
+| `frontend/src/AuthScreen.jsx` | Đăng nhập, tạo chủ nhà, nhận lời mời |
+| `frontend/src/Dashboard.jsx` | Giám sát và điều khiển |
+| `frontend/src/Account.jsx` | Tài khoản và thành viên |
 | `frontend/src/App.css` | Thiết kế giao diện |
 | `frontend/src/lib/api.js` | Giao tiếp với Backend REST API |
 | `frontend/public/` | Tài nguyên tĩnh và PWA |

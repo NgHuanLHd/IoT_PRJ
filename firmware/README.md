@@ -1,6 +1,29 @@
-# Tài liệu Kỹ thuật Firmware ESP32 & Hướng dẫn Tích hợp Backend / Web App
+# Firmware ESP32
 
-Tài liệu này mô tả toàn bộ chức năng của mạch **ESP32 SmartHome (`firmware/esp32.ino`)**, chuẩn dữ liệu MQTT mà ESP32 gửi/nhận, danh sách các điểm **đội Backend (TV2)** cần cập nhật để khớp 100% với phần cứng thực tế, và hướng dẫn API/UI để **đội Web App (TV3)** xây dựng giao diện điều khiển.
+Tài liệu này hướng dẫn nạp chương trình cho mạch ESP32 (`firmware/esp32.ino`), mô tả sơ đồ chân, các chức năng trên mạch và bản tin MQTT mạch gửi, nhận.
+
+---
+
+## 0. Cài đặt và nạp chương trình
+
+1. Cài [Arduino IDE](https://www.arduino.cc/en/software) và gói board **esp32** của Espressif trong **Boards Manager**.
+2. Cài các thư viện sau trong **Library Manager**:
+
+   | Thư viện | Tác giả | Dùng cho |
+   |---|---|---|
+   | PubSubClient | Nick O'Leary | MQTT |
+   | ArduinoJson (bản 7) | Benoit Blanchon | Đọc, ghi JSON |
+   | DHT sensor library | Adafruit | Cảm biến DHT22 (cài kèm Adafruit Unified Sensor) |
+   | LiquidCrystal I2C | Frank de Brabander | Màn hình LCD |
+   | ESP32Servo | Kevin Harrington | Servo cửa |
+   | MFRC522 | GithubCommunity | Đầu đọc thẻ RFID |
+
+3. Arduino IDE yêu cầu file `.ino` nằm trong thư mục cùng tên. Tạo thư mục `esp32`, chép `esp32.ino` vào đó.
+4. Chép `secrets.example.h` vào cùng thư mục, đổi tên thành `secrets.h` rồi điền Wi-Fi, địa chỉ và tài khoản MQTT của mạch. Nên đổi cả mã PIN và mật khẩu Wi-Fi cài đặt. Không đưa `secrets.h` lên GitHub.
+5. Chọn board **ESP32 Dev Module**, chọn cổng COM rồi nhấn **Upload**.
+6. Mở **Serial Monitor** ở tốc độ `115200`, gõ `INFO` để xem trạng thái mạch.
+
+Mạch đã nạp chương trình thì đổi được Wi-Fi và MQTT mà không cần nạp lại: giữ nút cửa 3 giây để mở trang cài đặt (xem mục 1.2).
 
 ---
 
@@ -213,7 +236,7 @@ Payload JSON chuẩn Backend gửi xuống ESP32:
 }
 ```
 
-> **Ghi chú về xác thực lệnh (`token`):** Mặc định firmware đặt `REQUIRE_CMD_TOKEN = 0` để tương thích trực tiếp với Backend hiện tại (vì kết nối MQTT tới EMQX Cloud đã mã hóa TLS 8883 và xác thực bằng tài khoản riêng, còn REST API đã có `X-API-Key`). Nếu payload có gửi kèm trường `"token"`, ESP32 vẫn kiểm tra khớp với `cmdToken`; nếu muốn bắt buộc mọi lệnh MQTT phải có `"token"`, đổi `#define REQUIRE_CMD_TOKEN 1` trong `esp32.ino`.
+> **Ghi chú về xác thực lệnh (`token`):** Mặc định firmware đặt `REQUIRE_CMD_TOKEN = 0` để tương thích trực tiếp với Backend hiện tại (vì kết nối MQTT tới EMQX Cloud đã mã hóa TLS 8883 và xác thực bằng tài khoản riêng, còn REST API yêu cầu đăng nhập). Nếu payload có gửi kèm trường `"token"`, ESP32 vẫn kiểm tra khớp với `cmdToken`; nếu muốn bắt buộc mọi lệnh MQTT phải có `"token"`, đổi `#define REQUIRE_CMD_TOKEN 1` trong `esp32.ino`.
 
 Bảng tất cả các lệnh `target` mà ESP32 hỗ trợ:
 
@@ -236,253 +259,8 @@ Bảng tất cả các lệnh `target` mà ESP32 hỗ trợ:
 
 ---
 
-## 3. Các điều Đội Backend (TV2) cần sửa
+## 3. Tài liệu liên quan
 
-Hiện tại Backend (`src/*`) đang viết theo mẫu giả định ban đầu (`lamp, fan, door, buzzer` và `temperature, humidity, gas, lux, motion`), trong khi mạch ESP32 thực tế có **4 đèn (`outdoor`, `room1`, `room2`, `room3`) + chế độ `outdoorAuto`, cửa `door`, `mode`, `scene`, đầu đọc thẻ `RFID`, cảm biến `temperature`, `humidity`, `light` (%)** và không có quạt/còi/cảm biến gas/PIR.
-
-Firmware ESP32 đã được chuẩn hóa sang đúng cấu trúc topic `smarthome/<deviceId>/<kind>`, đúng cơ chế `status` LWT `{"online": true/false}` và đúng cơ chế xác nhận `cmdId` của Backend. Đội Backend chỉ cần cập nhật **4 file trong `src/`** (và cập nhật `mock.js` / `e2e.test.js` + `.gitignore`) theo hướng dẫn dưới đây:
-
-### 3.1. Thêm `firmware/secrets.h` vào `.gitignore`
-Mở `.gitignore` ở thư mục gốc và thêm dòng sau để tránh lộ mật khẩu EMQX Cloud lên GitHub:
-```gitignore
-firmware/secrets.h
-```
-
-### 3.2. Cập nhật `src/contract.js`
-Thay danh sách cảm biến, thiết bị và hàm validate lệnh cho khớp với phần cứng ESP32:
-
-```js
-export const NUMERIC_SENSORS = ['temperature', 'humidity', 'light'];
-export const DIAG_METRICS = ['rssi', 'uptime_s', 'free_heap'];
-
-export const BOOL_ACTUATORS = ['outdoor', 'outdoorAuto', 'room1', 'room2', 'room3', 'door'];
-export const MODES = ['home', 'away', 'manual', 'auto'];
-export const SCENES = ['none', 'leave_home', 'welcome_home', 'night'];
-
-export const TOPIC_ROOT = 'smarthome';
-export const topic = (deviceId, kind) => `${TOPIC_ROOT}/${deviceId}/${kind}`;
-
-export function parseTopic(name) {
-  const [root, deviceId, kind, ...rest] = name.split('/');
-  return root === TOPIC_ROOT && deviceId && kind && !rest.length ? { deviceId, kind } : null;
-}
-
-export const DEFAULT_THRESHOLDS = {
-  temperature: { min: null, max: 35 },
-  humidity: { min: null, max: 85 },
-  light: { min: null, max: null }, // 0 - 100 (%)
-};
-
-export const HYSTERESIS = { temperature: 0.5, humidity: 2, light: 5 };
-
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const isHexUid = (v) => typeof v === 'string' && /^[0-9a-fA-F]{4,20}$/.test(v.trim()) && v.trim().length % 2 === 0;
-
-export function parseTelemetry(data) {
-  if (!isObject(data)) return null;
-  const out = {};
-  for (const k of NUMERIC_SENSORS) out[k] = Number.isFinite(data[k]) ? data[k] : null;
-  const hasSensor = Object.values(out).some((v) => v !== null);
-  for (const k of DIAG_METRICS) out[k] = Number.isFinite(data[k]) ? Math.trunc(data[k]) : null;
-  return hasSensor || out.rssi !== null ? out : null;
-}
-
-export function parseState(data) {
-  if (!isObject(data)) return null;
-  const out = {};
-  for (const k of BOOL_ACTUATORS) {
-    if (typeof data[k] !== 'boolean') return null;
-    out[k] = data[k];
-  }
-  if (!MODES.includes(data.mode) || !SCENES.includes(data.scene)) return null;
-  out.mode = data.mode;
-  out.scene = data.scene;
-  out.rfidCards = Array.isArray(data.rfidCards)
-    ? data.rfidCards.filter((c) => typeof c === 'string')
-    : [];
-  return out;
-}
-
-/** Kiểm tra body của POST /api/commands; trả về { target, value } hợp lệ hoặc chuỗi lỗi. */
-export function validateCommand(body) {
-  const { target, value } = body ?? {};
-  if (BOOL_ACTUATORS.includes(target)) {
-    if (typeof value !== 'boolean') return { error: `value cho "${target}" phải là true hoặc false` };
-    return { target, value };
-  }
-  if (target === 'mode') {
-    if (!MODES.includes(value)) return { error: `mode phải là một trong: ${MODES.join(', ')}` };
-    return { target, value };
-  }
-  if (target === 'scene') {
-    if (!SCENES.includes(value)) return { error: `scene phải là một trong: ${SCENES.join(', ')}` };
-    return { target, value };
-  }
-  if (target === 'rfidAdd' || target === 'rfidRemove') {
-    if (!isHexUid(value)) return { error: 'Mã thẻ UID phải là chuỗi Hex chẵn từ 4 đến 20 ký tự (VD: "01020304")' };
-    return { target, value: value.trim().toUpperCase() };
-  }
-  return {
-    error: `target phải là một trong: ${[...BOOL_ACTUATORS, 'mode', 'scene', 'rfidAdd', 'rfidRemove'].join(', ')}`,
-  };
-}
-```
-
-### 3.3. Cập nhật `src/db.js`
-1. **Bảng `telemetry`:**
-   - Đổi cột cảm biến thành `temperature DOUBLE PRECISION, humidity DOUBLE PRECISION, light DOUBLE PRECISION, rssi INTEGER, uptime_s BIGINT, free_heap BIGINT`.
-   - Cập nhật `addTelemetry`, `latest`, và `history` (`AVG(temperature), AVG(humidity), AVG(light)`).
-   - *Lưu ý DB cũ:* Khi phát triển local, xóa file `data/smarthome.db` cũ để tạo lại schema mới (hoặc chạy `DROP TABLE` trên PostgreSQL test nếu đã tạo bảng v1).
-2. **Bảng `commands`:**
-   - Đổi cột `value INTEGER NOT NULL` thành `value TEXT NOT NULL` và lưu `JSON.stringify(c.value)`, khi đọc ra dùng `JSON.parse(r.value)`. Nhờ vậy bảng `commands` lưu được cả `true`/`false` lẫn chuỗi `"home"`, `"leave_home"`, `"01020304"`.
-3. **Thêm bảng `access_logs` để lưu lịch sử RFID & đóng/mở cửa:**
-   ```sql
-   CREATE TABLE IF NOT EXISTS access_logs (
-     id ${idColumn},
-     device_id TEXT NOT NULL,
-     ts BIGINT NOT NULL,
-     event TEXT NOT NULL,
-     detail TEXT,
-     door INTEGER,
-     mode TEXT
-   )
-   ```
-   Thêm 2 hàm vào object trả về của `openDb`:
-   - `addAccessLog: (deviceId, ts, a) => query('INSERT INTO access_logs (device_id, ts, event, detail, door, mode) VALUES (?, ?, ?, ?, ?, ?)', [deviceId, ts, a.event, a.detail ?? null, typeof a.door === 'boolean' ? Number(a.door) : null, a.mode ?? null])`
-   - `accessLogs: (deviceId, limit) => query('SELECT id, device_id AS "deviceId", ts, event, detail, door, mode FROM access_logs WHERE device_id = ? ORDER BY id DESC LIMIT ?', [deviceId, limit])` (map lại `door: toBool(r.door)`).
-
-### 3.4. Cập nhật `src/mqtt.js`
-Trong `handlers` của `src/mqtt.js`, thêm handler `access` (vì `mqtt.js` tự động subscribe tất cả `Object.keys(handlers).map(kind => 'smarthome/+/' + kind)`, chỉ cần thêm hàm này là Backend tự động nghe `smarthome/+/access`!):
-
-```js
-async access(deviceId, data, ts) {
-  if (typeof data?.event !== 'string') return false;
-  await db.addAccessLog(deviceId, ts, data);
-}
-```
-
-### 3.5. Cập nhật `src/api.js`
-1. **`POST /api/commands`:** Thay đoạn kiểm tra cứng `ACTUATORS` và `typeof value !== 'boolean'` bằng `validateCommand(req.body)`:
-   ```js
-   app.post('/api/commands', requireKey, async (req, res) => {
-     const parsed = validateCommand(req.body);
-     if (parsed.error) throw new HttpError(400, parsed.error);
-     const command = {
-       cmdId: randomBytes(4).toString('hex'),
-       deviceId: deviceOf(req),
-       target: parsed.target,
-       value: parsed.value,
-       ts: Date.now(),
-     };
-     if (!mqtt.connected) throw new HttpError(503, 'Backend chưa kết nối được MQTT broker');
-     await db.addCommand(command);
-     await mqtt.sendCommand(command);
-     res.status(202).json(await db.command(command.cmdId));
-   });
-   ```
-   *(Lưu ý bổ sung cho `rfidAdd`)*: Có thể kiểm tra nhanh từ `await db.device(deviceId)` nếu `state?.rfidCards?.length >= 10` hoặc đã tồn tại mã thẻ thì trả `400` luôn để người dùng Web App nhận thông báo tức thì thay vì chờ timeout 10s.
-2. **Thêm API `GET /api/access`:** Để Web App hiển thị bảng nhật ký quẹt thẻ RFID và lịch sử đóng/mở cửa:
-   ```js
-   app.get('/api/access', async (req, res) => {
-     const limit = intParam(req.query, 'limit', 50, 500);
-     res.json({ logs: await db.accessLogs(deviceOf(req), limit) });
-   });
-   ```
-
-### 3.6. Cập nhật `scripts/mock.js`, `test/e2e.test.js` và `docs/DATA_CONTRACT.md`
-- Đổi `mock.js` sinh dữ liệu `{ temperature, humidity, light, rssi, uptime_s, free_heap }` và state `{ outdoor, outdoorAuto, room1, room2, room3, door, mode, scene, rfidCards }` để khi chưa cắm mạch thật, đội Web App chạy `npm run mock` có dữ liệu giống hệt ESP32 thật 100%.
-
----
-
-## 4. Hướng dẫn cho Đội Web App (TV3) xây dựng giao diện
-
-Sau khi đội Backend cập nhật mục 3, Web App chỉ giao tiếp qua **REST API** của Backend (không kết nối trực tiếp MQTT). Mọi API ghi (`POST`, `PUT`) cần gắn header `X-API-Key: <API_KEY>` nếu server có đặt `API_KEY`.
-
-### 4.1. Tổng hợp dữ liệu `GET /api/latest` mà Web App sẽ nhận
-
-```json
-{
-  "deviceId": "esp32-01",
-  "online": true,
-  "telemetry": {
-    "ts": 1766400000000,
-    "temperature": 28.5,
-    "humidity": 65.2,
-    "light": 62,
-    "rssi": -54,
-    "uptime_s": 360,
-    "free_heap": 208640
-  },
-  "state": {
-    "ts": 1766399995000,
-    "outdoor": false,
-    "outdoorAuto": true,
-    "room1": true,
-    "room2": false,
-    "room3": false,
-    "door": false,
-    "mode": "home",
-    "scene": "none",
-    "rfidCards": ["01020304", "11223344"]
-  }
-}
-```
-
-### 4.2. Các phân khu giao diện (UI Modules) cần thiết kế
-
-1. **Thanh trạng thái thiết bị (Header / Status Card):**
-   - Hiển thị trạng thái `online` (`true` = Đang kết nối xanh, `false` = Mất kết nối đỏ — khi `online === false`, nên disable các nút điều khiển và hiện thông báo mạch đang offline).
-   - Hiển thị vạch sóng Wi-Fi dựa trên `telemetry.rssi`, thời gian hoạt động `uptime_s`, và badge chế độ hiện tại (`state.mode`).
-
-2. **Khu vực Giám sát Cảm biến & Biểu đồ lịch sử:**
-   - **3 Thẻ thông số (Cards):** Nhiệt độ (`°C`), Độ ẩm (`%`), Ánh sáng (`%`).
-   - **Xử lý cảm biến lỗi:** Nếu `telemetry.temperature === null` hoặc `humidity === null`, hiển thị `"--"` kèm nhãn cảnh báo `"Lỗi cảm biến DHT22"` (không hiển thị `0°C`).
-   - **Biểu đồ thời gian thực (`GET /api/history?minutes=60&points=120`):** Vẽ 3 đường `temperature`, `humidity`, `light` với bộ lọc khoảng thời gian (15 phút, 1 giờ, 24 giờ, 7 ngày).
-
-3. **Bảng Điều khiển Chiếu sáng & Cửa:**
-   - **3 Công tắc đèn phòng:** Phòng 1 (`room1`), Phòng 2 (`room2`), Phòng 3 (`room3`).
-   - **Cụm Đèn ngoài trời:**
-     - Công tắc **Tự động theo ánh sáng** (`target: "outdoorAuto", value: true/false`).
-     - Công tắc **Bật/Tắt đèn sân** (`target: "outdoor", value: true/false`) — ghi chú rõ trên UI: *"Bật/tắt tay sẽ tạm tắt chế độ Tự động"*.
-   - **Điều khiển Cửa chính (`target: "door", value: true/false`):**
-     - Hiển thị trạng thái `Đang mở` / `Đã đóng`.
-     - **Lưu ý UX quan trọng:** Cửa trên ESP32 có cơ chế **tự động đóng sau 5 giây**. Khi người dùng bấm **Mở cửa** và lệnh báo `done`, UI có thể hiển thị đếm ngược `5s` và thông báo *"Cửa sẽ tự đóng sau 5 giây"*, sau đó lần poll `/api/latest` kế tiếp sẽ tự cập nhật `state.door = false`.
-
-4. **Chế độ nhà (`mode`) & Kịch bản thông minh 1 chạm (`scene`):**
-   - **Segmented Control chọn Chế độ (`target: "mode"`):**
-     - `home` (Ở nhà) | `away` (Vắng nhà) | `auto` (Tự động) | `manual` (Thủ công).
-   - **3 Nút Kịch bản nhanh (`target: "scene"`):**
-     - **Rời nhà (`"leave_home"`):** Tắt hết toàn bộ đèn, đóng cửa, chuyển sang Vắng nhà.
-     - **Về nhà (`"welcome_home"`):** Mở cửa 5s, bật đèn Phòng 1, bật tự động đèn sân, chuyển sang Ở nhà.
-     - **Đi ngủ (`"night"`):** Tắt 3 đèn phòng, đóng cửa, giữ đèn sân tự động.
-     - Tô sáng (highlight) kịch bản nếu `state.scene` đang khớp tên kịch bản đó.
-
-5. **Quản lý Thẻ từ RFID & Nhật ký An ninh:**
-   - **Danh sách thẻ được cấp quyền:** Lấy trực tiếp từ `state.rfidCards` (hiển thị số lượng `x / 10` thẻ).
-     - Ô nhập mã Hex UID + nút **Thêm thẻ** → gọi `POST /api/commands` với `{"target": "rfidAdd", "value": "A1B2C3D4"}`.
-     - Nút **Xóa** cạnh từng thẻ → gọi `POST /api/commands` với `{"target": "rfidRemove", "value": "01020304"}`.
-   - **Bảng Nhật ký Ra vào (`GET /api/access?limit=30`):**
-     - Hiển thị thời gian (`new Date(log.ts)`), loại sự kiện, mã thẻ/nguồn thao tác.
-     - Tô màu nổi bật: Xanh lá cho `RFID_GRANTED`, Vàng cho `REMOTE_OPEN`/`LOCAL_OPEN`, **Đỏ cảnh báo** cho `RFID_DENIED` và `RFID_LOCKOUT` (có thể bật Toast/Popup cảnh báo ngay khi phát hiện `RFID_LOCKOUT` mới!).
-
-6. **Cảnh báo vượt ngưỡng (`Thresholds` & `Alerts`):**
-   - Form xem và chỉnh ngưỡng `min`/`max` cho `temperature`, `humidity`, `light` qua `GET /api/thresholds` và `PUT /api/thresholds`.
-   - Danh sách cảnh báo đang diễn ra (`GET /api/alerts?active=true`) và lịch sử cảnh báo (`GET /api/alerts?limit=50`).
-
-### 4.3. Quy trình chuẩn khi Web App gửi lệnh điều khiển
-
-Vì lệnh đi qua chuỗi `Web App → Backend → MQTT Broker → ESP32 → MQTT Broker → Backend`, Web App **không nên** chỉ gửi `POST /api/commands` rồi đổi trạng thái UI ngay mà cần theo dõi vòng đời lệnh:
-
-1. Người dùng bấm nút → Đặt nút đó vào trạng thái `loading` (disabled), gọi:
-   ```http
-   POST /api/commands
-   Content-Type: application/json
-   X-API-Key: <API_KEY>
-
-   {"target": "room1", "value": true}
-   ```
-2. Nhận phản hồi `202 Accepted` kèm `{ "cmdId": "3f0c9a1e", "status": "sent" }`.
-3. Poll `GET /api/commands/3f0c9a1e` mỗi `400ms`:
-   - Nếu `status === "done"`: Gọi ngay `GET /api/latest` để đồng bộ toàn bộ `state` mới nhất lên màn hình và tắt `loading`.
-   - Nếu `status === "timeout"` (quá 10 giây mạch không phản hồi): Tắt `loading`, trả nút về trạng thái cũ và hiện thông báo lỗi *"Mạch ESP32 không phản hồi lệnh"*.
-4. Ở nền, duy trì polling `GET /api/latest` mỗi `2.5 – 3 giây` để giao diện luôn tự cập nhật khi có người bấm công tắc vật lý trên tường, quẹt thẻ RFID, hoặc cửa tự đóng sau 5 giây.
+- Chuẩn dữ liệu chung và REST API: [docs/DATA_CONTRACT.md](../docs/DATA_CONTRACT.md).
+- Các bước kiểm thử với mạch thật: [docs/KIEM_THU_GHEP_NOI.md](../docs/KIEM_THU_GHEP_NOI.md).
+- Chạy backend, web và mạch giả lập: [README chính](../README.md).

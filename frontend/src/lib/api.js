@@ -1,6 +1,12 @@
 // Data Contract: https://github.com/NgHuanLHd/IoT_PRJ/blob/main/docs/DATA_CONTRACT.md
 export const defaultApiBase = import.meta.env?.VITE_API_BASE_URL || 'https://iot-prj-smarthome.onrender.com'
-export const deviceId = 'esp32-01'
+export const defaultDeviceId = 'esp32-01' // mạch thật; mock dùng mock-01
+
+export function cleanDeviceId(value) {
+  const id = value.trim() || defaultDeviceId
+  if (!/^[\w-]{1,64}$/.test(id)) throw new Error('Mã thiết bị chỉ gồm chữ không dấu, số, dấu - và _.')
+  return id
+}
 
 export function cleanBase(value) {
   const trimmed = value.trim().replace(/\/+$/, '')
@@ -24,15 +30,15 @@ async function request(base, path, { key, ...options } = {}) {
   return response.json()
 }
 
-const query = `?deviceId=${encodeURIComponent(deviceId)}`
-export const latest = (base) => request(base, `/api/latest${query}`)
-export const history = (base) => request(base, `/api/history${query}&minutes=60&points=120`)
-export const alerts = (base) => request(base, `/api/alerts${query}&limit=50`)
+const query = (deviceId) => `?deviceId=${encodeURIComponent(deviceId)}`
+export const latest = (base, deviceId) => request(base, `/api/latest${query(deviceId)}`)
+export const history = (base, deviceId) => request(base, `/api/history${query(deviceId)}&minutes=60&points=120`)
+export const alerts = (base, deviceId) => request(base, `/api/alerts${query(deviceId)}&limit=50`)
 export const thresholds = (base) => request(base, '/api/thresholds')
 export const updateThresholds = (base, values, key) => request(base, '/api/thresholds', {
   key, method: 'PUT', body: JSON.stringify(values),
 })
-export const sendCommand = (base, target, value, key) => request(base, `/api/commands${query}`, {
+export const sendCommand = (base, deviceId, target, value, key) => request(base, `/api/commands${query(deviceId)}`, {
   key, method: 'POST', body: JSON.stringify({ target, value }),
 })
 export const command = (base, cmdId) => request(base, `/api/commands/${encodeURIComponent(cmdId)}`)

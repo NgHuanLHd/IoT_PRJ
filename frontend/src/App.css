@@ -39,10 +39,10 @@
   .toast{bottom:32px}
 }
 @media(min-width:900px) and (max-width:1150px){.dashboard-grid{grid-template-columns:1fr}.metric{min-height:185px}}
-.amber{background:#fff1e2;color:#d9954f}.sunny{background:#fff8df;color:#c6a142}
-.motion-card{display:flex;align-items:center;gap:12px;background:white;border-radius:15px;margin-top:12px;padding:14px 17px;color:#5367dc}.motion-card>div{display:flex;flex-direction:column;gap:4px}.motion-card strong{font-size:12px;color:#283650}.motion-card small{font-size:11px;color:#94a0b0}
+.sunny{background:#fff8df;color:#c6a142}
 .output-list .control-row+.control-row{border-top:1px solid #edf0f4;margin-top:14px;padding-top:14px}
-.metric-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:4px;background:#f2f5f9;border-radius:10px}.metric-tabs button{border:0;background:transparent;border-radius:8px;padding:9px 3px;color:#8a97a8;font-weight:700;font-size:11px;white-space:nowrap}.metric-tabs button.selected{background:white;color:#5366df;box-shadow:0 2px 9px #29384e18}
+.metric:last-child:nth-child(odd){grid-column:1/-1}
+.metric-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:4px;background:#f2f5f9;border-radius:10px}.metric-tabs button{border:0;background:transparent;border-radius:8px;padding:9px 3px;color:#8a97a8;font-weight:700;font-size:11px;white-space:nowrap}.metric-tabs button.selected{background:white;color:#5366df;box-shadow:0 2px 9px #29384e18}
 .readings>div{gap:9px}.readings strong{text-align:right}.empty-chart{display:grid;place-items:center;height:100%;min-height:70px;color:#94a0b0;font-size:13px;margin:0}
 .connection-form{margin-top:24px;display:flex;flex-direction:column;gap:10px}.connection-form label{font-size:12px;font-weight:750;margin-top:8px}.connection-form input{border:1px solid #dce3ed;border-radius:10px;font:inherit;font-size:13px;padding:12px;outline:none;width:100%;background:#fff}.connection-form input:focus{border-color:#6879eb;box-shadow:0 0 0 3px #6879eb20}.connection-form button{border:0;border-radius:10px;background:#5366df;color:white;font-weight:700;padding:13px;margin-top:7px}.connection-form small{color:#8b99ab;font-size:11px;line-height:1.5}.note svg{vertical-align:middle;margin-right:4px}
 @media(max-width:380px){.metric-tabs button{font-size:10px}.readings{padding:3px 9px}.readings>div{font-size:10px;gap:5px}}

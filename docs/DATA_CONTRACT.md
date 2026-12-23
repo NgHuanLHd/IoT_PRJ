@@ -3,7 +3,7 @@
 Chuẩn chung cho TV1 (mạch), TV2 (backend), TV3 (giao diện). Tên biến **phân biệt hoa thường**.
 Muốn đổi phải báo cả nhóm và sửa đồng thời file này với `src/contract.js`.
 
-> **Trạng thái:** v2 theo phần cứng TV1 đã chốt ngày 22/12/2026. **Bản trên Render vẫn là v1** cho tới khi TV2 báo đã deploy.
+> **Trạng thái:** v2 theo phần cứng TV1 đã chốt ngày 22/12/2026. Bản trên Render đã chạy v2 từ ngày 23/12/2026.
 > Nếu `firmware/README.md` khác file này ở phần REST API thì theo file này.
 
 ## 1. Tên biến
